@@ -12,14 +12,16 @@ class FractubeGPU {
     const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
     if (errors.length) throw new Error(errors.map((e) => e.lineNum + ' ' + e.message).join('\n'));
     const format = navigator.gpu.getPreferredCanvasFormat();
-    const makeCompute = (rawOnly) =>
+    const makeCompute = (rawOnly, deep) =>
       device.createComputePipelineAsync({
         layout: 'auto',
-        compute: { module, entryPoint: 'integrate', constants: { rawOnly } },
+        compute: { module, entryPoint: 'integrate', constants: { rawOnly, deep } },
       });
-    [this.compute, this.raw, this.present] = await Promise.all([
-      makeCompute(false),
-      makeCompute(true),
+    [this.normal, this.raw, this.deep, this.deepRaw, this.present] = await Promise.all([
+      makeCompute(false, false),
+      makeCompute(true, false),
+      makeCompute(false, true),
+      makeCompute(true, true),
       device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module, entryPoint: 'vertex' },
@@ -29,6 +31,11 @@ class FractubeGPU {
     this.uniform = device.createBuffer({
       size: 240,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    // At most 16 symmetric paths or 4 full five-body paths of 513 states.
+    this.atlas = device.createBuffer({
+      size: 384 * 1024,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.canvas = canvas;
     this.context = canvas.getContext('webgpu');
@@ -45,22 +52,56 @@ class FractubeGPU {
     }
     if (this.film?.size === bytes) return;
     this.film?.destroy();
-    this.film = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE });
+    this.film = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const bind = (pipeline, binding) =>
       device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: this.uniform } },
           { binding, resource: { buffer: this.film } },
+          ...(binding === 1 ? [{ binding: 3, resource: { buffer: this.atlas } }] : []),
         ],
       });
-    this.write = bind(this.compute, 1);
-    this.rawWrite = bind(this.raw, 1);
+    this.writes = new Map([this.normal, this.raw, this.deep, this.deepRaw].map((p) => [p, bind(p, 1)]));
     this.read = bind(this.present, 2);
   }
 
   async draw(s, w, h, sample, referenceHeight) {
-    const mirror = s.field !== 4 && !s.speed && !s.panX && !s.panY && s.angle % 45 === 0;
+    this.level = precisionFor(s);
+    const deep = this.level > 1;
+    const pipeline = deep
+      ? s.field === 1
+        ? this.deepRaw
+        : this.deep
+      : s.field === 1
+        ? this.raw
+        : this.normal;
+    if (deep && sample === 0) {
+      const key = JSON.stringify([
+        this.level,
+        s.panX,
+        s.panY,
+        s.zoom,
+        s.dens,
+        s.scale,
+        s.speed,
+        s.iter,
+        s.angle,
+        s.projection,
+        s.escape,
+        w,
+        h,
+        s.preview,
+      ]);
+      if (this.lastOrbit !== key) {
+        const { data, count, digits } = orbitAtlas(s, w, h, this.level);
+        this.device.queue.writeBuffer(this.atlas, 0, data);
+        this.lastOrbit = key;
+        this.tiles = count;
+        this.digits = digits;
+      }
+    }
+    const mirror = !deep && s.field !== 4 && !s.speed && !s.panX && !s.panY && s.angle % 45 === 0;
     this.resize(w, h, mirror);
     const angle = (s.angle * Math.PI) / 180;
     const data = new Float32Array(60);
@@ -80,8 +121,8 @@ class FractubeGPU {
     device.queue.writeBuffer(this.uniform, 0, data);
     const commands = device.createCommandEncoder();
     const compute = commands.beginComputePass();
-    compute.setPipeline(s.field === 1 ? this.raw : this.compute);
-    compute.setBindGroup(0, s.field === 1 ? this.rawWrite : this.write);
+    compute.setPipeline(pipeline);
+    compute.setBindGroup(0, this.writes.get(pipeline));
     const span = mirror ? 16 : 8;
     compute.dispatchWorkgroups(Math.ceil(w / span), Math.ceil(h / span));
     compute.end();

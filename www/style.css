@@ -734,3 +734,30 @@ dialog .row {
 nav button[aria-pressed='true']:hover {
   color: var(--accent);
 }
+#activeMode {
+  color: var(--accent);
+  font-weight: 550;
+}
+#precisionInfo {
+  font-size: 12px;
+  margin-top: -5px;
+  color: var(--dim);
+}
+#coords {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#jump {
+  border-color: var(--line);
+  margin-top: 12px;
+  width: 100%;
+}
+#cameraForm input {
+  font:
+    13px ui-monospace,
+    Menlo,
+    monospace;
+}
+dialog:has(#cameraForm) {
+  width: min(540px, 92vw);
+}

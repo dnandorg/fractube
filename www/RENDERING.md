@@ -31,6 +31,61 @@ the origin at 1× and F toggles focus mode. Space starts or stops auto zoom.
 The curved arrows in the sidebar restore a section of the selected preset.
 Number boxes allow finer steps and wider limits than some sliders.
 
+## Deep zoom
+
+[Blue Rift at 10⁸×](https://dnandorg.github.io/fractube/?scene=Blue+Rift) and
+[Ember Veil at 10¹⁸×](https://dnandorg.github.io/fractube/?scene=Ember+Veil)
+start near (π, π) in the sine projection. There, an entire view can be
+narrower than the gap between two representable absolute coordinates.
+Try **Rendering → Precision → Normal** to see the collapse, then restore
+**Automatic**. Zoom in a few steps, pan, and save the view with the bookmark.
+
+Click the zoom number or press **G** to edit the center and magnification.
+The camera, bookmarks and shared links retain up to 48 decimal places in
+each coordinate. Zoom accepts scientific notation up to 1e26. Shift-click
+a location to check the raw escape count there. The CPU repeats the orbit
+with 56 and 72 decimal places and reports any disagreement. Agreement is
+evidence of stability at those precisions, not a proof. This check is for
+the selected point, independent of the filtered color or subpixel sampling.
+
+A solid field can be genuine. If all trajectories have already escaped at
+the same step, zooming into that patch cannot create new boundaries. For a
+region that survives to the current step limit, try increasing Iterations.
+
+### How automatic precision works
+
+The decision uses zoom × max(1, |center X|, |center Y|). These are crossover
+heuristics. The dropdown can force any mode for comparison.
+
+- Below 512, **Normal** uses the direct 32-bit GPU map.
+- From 512, **Deep** computes reference positions and velocities on the CPU
+  in binary64, then uploads their float32 approximations for each step.
+- From 10⁹, **Extreme** generates references with BigInt fixed-point
+  arithmetic. It uses at least 36 decimal places, growing with zoom to 54.
+  Even sine range reduction runs at this precision.
+
+Each GPU sample starts as a displacement from its tile center. For sine
+projection use sin(c+d) − sin(c) = cos(c) sin(d) − 2 sin(c) sin²(d/2).
+For each pair let R be the reference separation, d its displacement, and
+
+    u = 1 / sqrt(1 + R·R)
+    v = 1 / sqrt(1 + (R+d)·(R+d))
+    q = d·(2R+d)
+    ΔF = d v³ − R q (uv)² (u² + uv + v²) / (u + v)
+
+This rationalizes the difference of the two forces. Kick and drift the
+offsets directly. Use the actual displaced separation for the screen
+derivatives. This works with all ten interactions as well as the symmetric
+reduction. When a position offset exceeds 0.5 in length, the sample
+continues in absolute coordinates to avoid following a distant reference.
+
+During motion a single orbit covers the frame. On refinement the CPU
+propagates tangent columns scaled by a tile radius. A component above 0.25
+before reference escape triggers a four-way subdivision. The limit is
+16 leaves in symmetric Deep mode or four with a moving center or Extreme
+precision. Reference paths are cached across subpixel passes. High step
+counts and moving-center views can take longer to refine.
+
 ## The map
 
 Let p be the point on the camera plane after zoom, rotation and translation.
@@ -125,9 +180,11 @@ the cost of more passes. Extremely fine boundaries may still show grain.
   simulated pixel. The working image and PNG choices are capped at about
   eight megapixels. At high iteration counts with a moving center, lower
   resolution or samples to reduce latency.
-- WGSL uses 32-bit floats. Deep zoom at nonzero coordinates can merge adjacent
-  samples. The precision indicator is an estimate. Long chaotic orbits can
-  differ across devices or force summation orders, even at ordinary zoom.
+- GPU offsets still use float32. Reference orbits keep pixels distinct, but
+  long chaotic orbits can disagree on the exact step of escape after they
+  diverge from their reference. Higher precision for the reference alone
+  cannot eliminate this. Prefer filtered escape for visual exploration and
+  the CPU point check for individual raw counts.
 
 ## Verification
 
@@ -143,3 +200,14 @@ On the tested Apple M1 Max in Chrome, all eight mean absolute errors were below
 grayscale ramp and one sample per pixel, the mean brightness change was 1.459
 levels for raw and 0.002 for filtered. This is a local sensitivity measurement,
 not a universal error bound or a measurement of lost detail.
+
+
+The deep checks also exercise a moving center, tile consistency, coordinate
+round trips and a view that collapses to a single value in Normal mode. For
+the two extreme zooms the CPU uses sin(π+d) = −sin(d) as an independent
+reference. On the tested GPU, the 43 × 37 filtered lifetime checks at 10¹⁸×
+and 10²⁶× had mean absolute errors of 0.00023 and 0.00033 steps respectively.
+The late raw count comparisons were less stable. At 96 and 120 steps,
+86.55% and 77.00% of counts agreed exactly in those two patches. The tests
+report those percentages separately from the filtered lifetime errors.
+Results depend on the scene, iteration budget and device.
