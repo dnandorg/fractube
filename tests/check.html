@@ -1,0 +1,160 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Fractube numerical checks</title>
+<link rel="icon" href="../mark.svg" />
+<pre id="report">Running…</pre>
+<script src="../kernel.js"></script>
+<script src="../gpu.js"></script>
+<script>
+  'use strict';
+  // An independent, deliberately slow five-body reference. Use 20 directed
+  // forces, double precision and centered finite differences, even at zero kick.
+  const palettes = { test: ['000000', '242424', '494949', '6d6d6d', '929292', 'b6b6b6', 'dbdbdb', 'ffffff'] };
+  const config = {
+    angle: 0,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    iter: 14,
+    scale: 0.143,
+    dens: 0.072,
+    speed: 0,
+    filter: 1,
+    projection: 1,
+    escape: 1,
+    cf: 0.1,
+    ph: 0,
+    palette: 'test',
+    sat: 1,
+    contract: 1,
+    brightness: 1,
+    split: 0.5,
+    grayscale: false,
+  };
+  const report = document.getElementById('report');
+  const gpu = new FractubeGPU(),
+    canvas = document.createElement('canvas');
+  const copy = document.createElement('canvas'),
+    ctx = copy.getContext('2d', { willReadFrequently: true });
+  function orbit(x, y, s) {
+    const pos = [
+      [1, 1, 1],
+      [1, -1, -1],
+      [-1, 1, -1],
+      [-1, -1, 1],
+      [0, 0, 0],
+    ].map(([a, b, c]) => [
+      s.dens * a * (s.projection ? Math.sin(x) : x),
+      s.dens * b * (s.projection ? Math.sin(y) : y),
+      s.dens * c * s.scale,
+    ]);
+    const v = pos.map((_, i) => Array(3).fill(i === 4 ? s.speed : 0));
+    return () => {
+      for (let i = 0; i < 5; i++)
+        for (let j = 0; j < 5; j++)
+          if (i !== j) {
+            const r = pos[j].map((x, k) => x - pos[i][k]);
+            const denom = (1 + r[0] ** 2 + r[1] ** 2 + r[2] ** 2) ** 1.5;
+            for (let k = 0; k < 3; k++) v[i][k] += r[k] / denom;
+          }
+      for (let i = 0; i < 5; i++) for (let k = 0; k < 3; k++) pos[i][k] += v[i][k];
+      return { pos, speed: Math.max(...v.map((a) => Math.hypot(...a))) };
+    };
+  }
+  function ramp(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+  function reference(x, y, s) {
+    const eps = 1e-7;
+    const advance = orbit(x, y, s);
+    const neighbors = [
+      [eps, 0],
+      [-eps, 0],
+      [0, eps],
+      [0, -eps],
+    ].map(([dx, dy]) => orbit(x + dx, y + dy, s));
+    let age = 0,
+      weight = 1;
+    for (let i = 0; i < s.iter; i++) {
+      const { speed } = advance();
+      if (s.field === 1) {
+        if (speed > s.escape) break;
+      } else {
+        const [a, b, c, d] = neighbors.map((next) => next().pos);
+        let width = 0;
+        for (let j = 0; j < 5; j++) {
+          let q = 0;
+          for (let k = 0; k < 3; k++) q += (a[j][k] - b[j][k]) ** 2 + (c[j][k] - d[j][k]) ** 2;
+          width = Math.max(width, (Math.sqrt(q) * s.filter) / (eps * 720 * s.zoom));
+        }
+        weight *= (1 - ramp(0.9, 1.1, speed / s.escape)) * (1 - ramp(0.012, 0.42, width));
+      }
+      age += weight;
+      if (weight < 0.0001) break;
+    }
+    return 255 * 0.2 * Math.log2(1 + age);
+  }
+  async function render(s, w, h, n = 1) {
+    copy.width = w;
+    copy.height = h;
+    for (let i = 0; i < n; i++) {
+      const pending = gpu.draw(s, w, h, i, 720);
+      if (i === n - 1) ctx.drawImage(canvas, 0, 0);
+      await pending;
+    }
+    return ctx.getImageData(0, 0, w, h).data.filter((_, i) => i % 4 === 0);
+  }
+  function check(condition, label) {
+    if (!condition) throw Error(label);
+    report.textContent += '\nPASS  ' + label;
+  }
+  function difference(a, b) {
+    return a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  }
+  async function main() {
+    await gpu.init(canvas, fail);
+    report.textContent = 'Reference vs GPU, mean error in 8-bit levels';
+    const w = 35,
+      h = 29;
+    for (const speed of [0, 0.027])
+      for (const field of [0, 1])
+        for (const projection of [0, 1]) {
+          const s = { ...config, speed, field, projection };
+          const pixels = await render(s, w, h);
+          const expected = Array.from(pixels, (_, p) =>
+            reference((2 * (p % w) + 1 - w) / h, (h - 1 - 2 * Math.floor(p / w)) / h, s),
+          );
+          const error = difference(pixels, expected);
+          check(
+            error < 1,
+            'kick ' + speed + ' field ' + field + ' projection ' + projection + ' MAE ' + error.toFixed(3),
+          );
+        }
+    const s = { ...config, angle: 45, field: 0, iter: 64 };
+    const image = await render(s, w, h, 4);
+    check(
+      image.every((v, p) => v === image[w * h - 1 - p] && v === image[p + w - 1 - 2 * (p % w)]),
+      'odd-size reflection',
+    );
+    await render({ ...s, field: 3 }, w, h, 2);
+    check(!difference(image, await render(s, w, h, 4)), 'deterministic restart after a field change');
+    const noise = [];
+    for (const field of [1, 0]) {
+      const test = { ...config, scale: 0, dens: 0.06940734641, field, iter: 64, filter: 0.62, cf: 0.07 };
+      const a = await render(test, 400, 400);
+      const b = await render({ ...test, dens: test.dens + 1e-7 }, 400, 400);
+      noise.push(difference(a, b));
+    }
+    check(
+      noise[1] < noise[0],
+      'density perturbation MAE, raw ' + noise[0].toFixed(3) + ', filtered ' + noise[1].toFixed(3),
+    );
+    report.textContent += '\nDone';
+  }
+  function fail(e) {
+    report.textContent += '\nFAIL  ' + e.message;
+    console.error(e);
+  }
+  main().catch(fail);
+</script>
