@@ -3,6 +3,7 @@
 <title>Fractube numerical checks</title>
 <link rel="icon" href="../mark.svg" />
 <pre id="report">Running…</pre>
+<script src="../orbits.js"></script>
 <script src="../kernel.js"></script>
 <script src="../gpu.js"></script>
 <script>
@@ -65,8 +66,8 @@
     const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
   }
-  function reference(x, y, s) {
-    const eps = 1e-7;
+  function reference(x, y, s, lifetime = false) {
+    const eps = (lifetime ? 1e-6 : 1e-7) / s.zoom;
     const advance = orbit(x, y, s);
     const neighbors = [
       [eps, 0],
@@ -93,7 +94,7 @@
       age += weight;
       if (weight < 0.0001) break;
     }
-    return 255 * 0.2 * Math.log2(1 + age);
+    return lifetime ? age : 255 * 0.2 * Math.log2(1 + age);
   }
   async function render(s, w, h, n = 1) {
     copy.width = w;
@@ -111,6 +112,134 @@
   }
   function difference(a, b) {
     return a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  }
+  // Read the unshaded count kept in the fourth accumulation channel. The
+  // color palette can map two different lifetimes to exactly the same RGB.
+  async function lifetimes(s, w, h) {
+    await gpu.draw(s, w, h, 0, 720);
+    const device = gpu.device;
+    const out = device.createBuffer({
+      size: gpu.film.size,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    const commands = device.createCommandEncoder();
+    commands.copyBufferToBuffer(gpu.film, 0, out, 0, out.size);
+    device.queue.submit([commands.finish()]);
+    await out.mapAsync(GPUMapMode.READ);
+    const values = new Float32Array(out.getMappedRange()).filter((_, i) => i % 4 === 3);
+    out.unmap();
+    out.destroy();
+    return values;
+  }
+  async function deepChecks() {
+    const w = 43,
+      h = 37;
+    const pi = '3.141592653589793238462643383279502884197169399375';
+    const test = {
+      ...config,
+      field: 1,
+      iter: 64,
+      scale: 0.08,
+      dens: 0.079,
+      panX: 0.35153694,
+      panY: 0.50334366,
+      projection: 0,
+      zoom: 1e8,
+    };
+    check(
+      new Set(await lifetimes({ ...test, precision: 1 }, w, h)).size === 1,
+      'direct float32 collapses at the selected 1e8× center',
+    );
+    for (const s of [
+      test,
+      {
+        ...test,
+        zoom: 1e6,
+        speed: 0.027,
+        projection: 1,
+        panX: -0.4794621373315692,
+        panY: 0.4956014059317368,
+        angle: 27,
+      },
+      { ...test, zoom: 1e18, scale: 0, iter: 96, projection: 1, panX: pi, panY: pi },
+      { ...test, zoom: 1e26, scale: 0, iter: 120, projection: 1, panX: pi, panY: pi },
+    ]) {
+      const ages = await lifetimes(s, w, h);
+      const angle = (s.angle * Math.PI) / 180;
+      let hits = 0;
+      for (let j = 0; j < h; j++)
+        for (let i = 0; i < w; i++) {
+          const dx = (2 * i + 1 - w) / (h * s.zoom),
+            dy = (h - 1 - 2 * j) / (h * s.zoom);
+          const x = dx * Math.cos(angle) - dy * Math.sin(angle),
+            y = dx * Math.sin(angle) + dy * Math.cos(angle);
+          // For the extreme views, sin(pi+d) = -sin(d) gives an independent
+          // origin-centered reference without ever rounding pi+d to pi.
+          const next = orbit(s.panX === pi ? -x : s.panX + x, s.panY === pi ? -y : s.panY + y, s);
+          let age = 0;
+          while (age < s.iter && next().speed <= s.escape) age++;
+          if (ages[j * w + i] === age) hits++;
+        }
+      const rate = hits / (w * h);
+      const note =
+        precisionNames[gpu.level] +
+        ' at ' +
+        s.zoom.toExponential() +
+        '×, kick ' +
+        s.speed +
+        ', ' +
+        (100 * rate).toFixed(2) +
+        '% exact raw counts';
+      if (s.panX !== pi) {
+        check(rate > 0.965 && new Set(ages).size > 2, note);
+      } else {
+        // After nearby trajectories have diverged, a late discrete escape
+        // is not a stable observable. Report the full raw comparison, then
+        // test the actual filtered display against finite differences.
+        report.textContent += '\nINFO  ' + note + ' at ' + s.iter + ' steps';
+        const filtered = { ...s, field: 0, iter: 192 };
+        const measured = await lifetimes(filtered, w, h);
+        const expected = Array.from(measured, (_, p) =>
+          reference(
+            (w - 1 - 2 * (p % w)) / (h * s.zoom),
+            (2 * Math.floor(p / w) + 1 - h) / (h * s.zoom),
+            filtered,
+            true,
+          ),
+        );
+        const mae = difference(measured, expected);
+        check(
+          new Set(ages).size > 2 && mae < 0.01,
+          'Extreme at ' + s.zoom.toExponential() + '×, filtered MAE ' + mae.toFixed(5) + ' steps',
+        );
+      }
+    }
+    check(
+      pointCount({ ...test, speed: 1 }, 0, 0, 72) === 0 && pointCount({ ...test, scale: 0 }, 0, 0, 56) === 64,
+      'point check, first-step and bounded orbits',
+    );
+    const s = {
+      ...test,
+      projection: 1,
+      panX: -0.4794621373315692,
+      panY: 0.4956014059317368,
+      speed: 0.027,
+      zoom: 1e6,
+      field: 0,
+    };
+    const tiled = await lifetimes(s, 128, 128);
+    check(gpu.tiles > 1, 'adaptive split in the moving-center view');
+    const one = await lifetimes({ ...s, preview: true }, 128, 128);
+    check(
+      gpu.tiles === 1 && difference(tiled, one) < 0.08,
+      'filtered consistency across different reference tiles (mean difference ' +
+        difference(tiled, one).toFixed(4) +
+        ' steps)',
+    );
+    check(
+      coordinate(coordinate(pi, 1e-30), -1e-30) === pi && coordinate(pi, 1e-30) !== pi,
+      'small camera offsets survive and reverse',
+    );
   }
   async function main() {
     await gpu.init(canvas, fail);
@@ -150,6 +279,7 @@
       noise[1] < noise[0],
       'density perturbation MAE, raw ' + noise[0].toFixed(3) + ', filtered ' + noise[1].toFixed(3),
     );
+    await deepChecks();
     report.textContent += '\nDone';
   }
   function fail(e) {

@@ -7,6 +7,7 @@
     <title>Fractube · Fractal explorer</title>
     <link rel="icon" href="mark.svg" />
     <link rel="stylesheet" href="style.css" />
+    <script defer src="orbits.js"></script>
     <script defer src="kernel.js"></script>
     <script defer src="gpu.js"></script>
     <script defer src="app.js"></script>
@@ -48,7 +49,9 @@
           tabindex="0"
         ></canvas>
         <div id="error" hidden role="alert"></div>
-        <div class="hud"><b id="led"></b>WebGPU<span id="status">Starting…</span></div>
+        <div class="hud">
+          <b id="led"></b>WebGPU<span id="activeMode" hidden></span><span id="status">Starting…</span>
+        </div>
         <div id="comparison" hidden>
           <span>Raw</span><span>Filtered</span>
           <button
@@ -63,7 +66,7 @@
         </div>
         <div id="toolbar">
           <button id="out" data-icon="minus" aria-label="Zoom out" title="Zoom out (−)"></button>
-          <button id="zoom" title="Return to 1×">1.00×</button>
+          <button id="zoom" title="Go to coordinates and zoom (G)">1.00×</button>
           <button id="in" data-icon="plus" aria-label="Zoom in" title="Zoom in (+)"></button>
           <i class="divider"></i>
           <button id="home" data-icon="target" aria-label="Reset camera" title="Reset camera (R)"></button>
@@ -133,6 +136,15 @@
               </select></label
             >
             <p id="explain"></p>
+            <label
+              >Precision<select id="precision">
+                <option>Automatic</option>
+                <option>Normal · Direct</option>
+                <option>Deep · 64-bit reference</option>
+                <option>Extreme · Multiprecision</option>
+              </select></label
+            >
+            <p id="precisionInfo"></p>
             <div data-controls="filter"></div>
             <label
               id="basis"
@@ -163,6 +175,7 @@
             <label class="check">Zoom out on play<input id="zoomDirection" type="checkbox" /></label>
             <label class="check">Zoom around center<input id="centerZoom" type="checkbox" /></label>
             <div id="coords"></div>
+            <button id="jump">Go to coordinates…</button>
           </section>
         </div>
       </aside>

@@ -66,6 +66,7 @@ const defaults = {
   res: 1,
   projection: 1,
   angle: 45,
+  precision: 0,
   zoom: 1,
   panX: 0,
   panY: 0,
@@ -87,6 +88,9 @@ const classic = {
   field: 1,
   samples: 4,
 };
+// A nonzero root of both sines keeps the origin's fine structure visible
+// even when all absolute pixel coordinates round to exactly the same double.
+const piCenter = '3.141592653589793238462643383279502884197169399375';
 const presets = [
   defaults,
   {
@@ -135,6 +139,40 @@ const presets = [
     contract: 1.3,
   },
   classic,
+  {
+    name: 'Blue Rift',
+    palette: 'Lagoon',
+    scale: 0.08,
+    angle: 45,
+    dens: 0.079,
+    projection: 1,
+    zoom: 1e8,
+    panX: piCenter,
+    panY: piCenter,
+    iter: 128,
+    cf: 1.36,
+    ph: 5.92,
+    contract: 1.12,
+    filter: 1.15,
+    samples: 8,
+  },
+  {
+    name: 'Ember Veil',
+    palette: 'Ember',
+    scale: 0,
+    angle: 0,
+    dens: 0.079,
+    projection: 1,
+    zoom: 1e18,
+    panX: piCenter,
+    panY: piCenter,
+    iter: 192,
+    cf: 1.85,
+    ph: 1,
+    contract: 1.12,
+    filter: 1,
+    samples: 8,
+  },
 ].map((s) => ({ ...defaults, ...s }));
 
 // [caption, slider min, slider max, step, displayed decimals, optional typed limits]
@@ -157,17 +195,18 @@ const groups = {
   physics: ['iter', 'scale', 'dens', 'speed'],
   color: ['palette', 'cf', 'ph', 'contract', 'brightness', 'sat', 'grayscale'],
   camera: ['angle', 'zoomSpeed', 'zoomDirection', 'centerZoom', 'projection', 'panX', 'panY', 'zoom'],
-  quality: ['split', 'locked', 'filter', 'escape', 'field', 'samples', 'res'],
+  quality: ['precision', 'split', 'locked', 'filter', 'escape', 'field', 'samples', 'res'],
 };
 const fields = [
   'Fade trajectories as their spread grows beyond the pixel footprint. Higher values smooth more detail.',
-  'Count whole steps before a body exceeds the escape speed. More samples help resolve fine boundaries.',
+  'Count whole steps before a body exceeds the speed limit. Late counts can diverge. Shift-click to check one point at higher precision.',
   'Emphasize close passes of the first vertex to the origin, weighted by the filtered lifetime.',
   'Show the highest speed reached by any body, weighted by the filtered lifetime.',
-  'Drag the divider to compare raw counts on the left with filtered lifetimes on the right. PNGs include both fields.',
+  'Drag the divider to compare raw counts on the left with filtered lifetimes on the right. Shift-click to check a point. PNGs include both fields.',
 ];
 const extraLimits = {
-  zoom: [0.01, 100000],
+  precision: [0, 3],
+  zoom: [0.01, MAX_ZOOM],
   panX: [-10000, 10000],
   panY: [-10000, 10000],
   projection: [0, 1],
@@ -181,7 +220,9 @@ function normalized(input) {
   for (const [k, v] of Object.entries(defaults)) {
     if (!Object.hasOwn(input, k)) continue;
     const raw = input[k];
-    if (k === 'palette') {
+    if (k === 'panX' || k === 'panY') {
+      if (Number.isFinite(+raw)) clean[k] = coordinate(raw);
+    } else if (k === 'palette') {
       if (Object.hasOwn(palettes, raw)) clean[k] = raw;
     } else if (k === 'name') clean.name = String(raw).slice(0, 40) || 'Custom';
     else if (typeof v === 'boolean') clean[k] = raw === true || raw === '1';
@@ -189,13 +230,16 @@ function normalized(input) {
       const [, min, max, , digits, lo = min, hi = max] = controls[k] || [];
       const [l, h] = extraLimits[k] || [lo, hi];
       const x = clamp(+raw, l, h);
-      clean[k] = digits === 0 || ['field', 'samples', 'projection'].includes(k) ? Math.round(x) : x;
+      clean[k] =
+        digits === 0 || ['field', 'samples', 'projection', 'precision'].includes(k) ? Math.round(x) : x;
     }
   }
   return clean;
 }
 function readURL() {
   const q = Object.fromEntries(new URLSearchParams(location.search));
+  const scene = presets.find((p) => p.name === q.scene);
+  if (scene) return normalized({ ...scene, ...q });
   if (q.v === '2' || !Object.keys(q).some((k) => Object.hasOwn(defaults, k) || k === 'antialiasing'))
     return normalized(q);
   const old = normalized({ ...classic, ...q });
@@ -301,6 +345,7 @@ options('res', [
 ]);
 for (const k of [
   'field',
+  'precision',
   'projection',
   'samples',
   'res',
@@ -315,7 +360,7 @@ for (const k of [
       [k]:
         el.type === 'checkbox'
           ? el.checked
-          : ['field', 'projection'].includes(k)
+          : ['field', 'projection', 'precision'].includes(k)
             ? el.selectedIndex
             : +el.value,
     });
@@ -362,8 +407,11 @@ $('grip').onkeydown = (e) => {
   }
 };
 function cameraInfo() {
-  $('zoom').textContent = state.zoom.toFixed(state.zoom >= 100 ? 0 : 2) + '×';
-  $('coords').textContent = 'X   ' + state.panX.toFixed(8) + '\nY   ' + state.panY.toFixed(8);
+  const z = state.zoom;
+  $('zoom').textContent =
+    (z >= 1e6 ? z.toExponential(2).replace('e+', 'e') : z.toFixed(z >= 100 ? 0 : 2)) + '×';
+  const display = (x) => (z > 1e6 ? String(x) : Number(x).toFixed(8));
+  $('coords').textContent = 'X   ' + display(state.panX) + '\nY   ' + display(state.panY);
   $('undo').disabled = !back.length;
   $('redo').disabled = !forward.length;
 }
@@ -372,7 +420,7 @@ function refresh(preview = false) {
   $('paletteName').textContent = state.palette;
   $('palette').firstElementChild.style.background = gradient(state.palette);
   for (const k in controls) displayNumber(k);
-  for (const k of ['field', 'projection']) $(k).selectedIndex = state[k];
+  for (const k of ['field', 'projection', 'precision']) $(k).selectedIndex = state[k];
   for (const k of ['samples', 'res']) {
     $(k).value = state[k];
     if ($(k).selectedIndex < 0) {
@@ -431,16 +479,23 @@ function dimensions(preview = false) {
   const x = canvas.clientWidth || 1,
     y = canvas.clientHeight || 1;
   const maxPixels = Math.min(8e6, gpu.device.limits.maxStorageBufferBindingSize / 16);
-  const target = preview ? (state.speed ? 260000 : 540000) : maxPixels;
+  const deep = precisionFor(state) > 1;
+  const target = preview
+    ? deep
+      ? (state.speed ? 90000 : 240000) * Math.min(1, 96 / state.iter)
+      : state.speed
+        ? 260000
+        : 540000
+    : maxPixels;
   const scale = Math.min(devicePixelRatio * state.res, Math.sqrt(target / (x * y)), 8192 / Math.max(x, y));
   return [Math.max(1, Math.floor(x * scale)), Math.max(1, Math.floor(y * scale))];
 }
-function submit(w, h, i) {
+function submit(w, h, i, preview = false) {
   // Fit the short axis. A locked footprint keeps the same colors on a
   // high-DPI screen or PNG. Unlocked, use the actual target pixel width.
   const fit = Math.min(w / h, 1);
   const reference = state.locked ? 720 / fit : h;
-  return gpu.draw({ ...state, zoom: state.zoom * fit }, w, h, i, reference);
+  return gpu.draw({ ...state, cameraZoom: state.zoom, zoom: state.zoom * fit, preview }, w, h, i, reference);
 }
 async function frame(now) {
   frameId = 0;
@@ -449,8 +504,8 @@ async function frame(now) {
     const dt = Math.min(0.08, (now - previousTime) / 1000);
     previousTime = now;
     const direction = state.zoomDirection ? -1 : 1;
-    state.zoom = clamp(state.zoom * Math.exp(direction * state.zoomSpeed * 1.2 * dt), 0.01, 100000);
-    if (state.zoom === 0.01 || state.zoom === 100000) stop();
+    state.zoom = clamp(state.zoom * Math.exp(direction * state.zoomSpeed * 1.2 * dt), 0.01, MAX_ZOOM);
+    if (state.zoom === 0.01 || state.zoom === MAX_ZOOM) stop();
     cameraInfo();
     sample = 0;
   }
@@ -459,15 +514,29 @@ async function frame(now) {
   const ticket = revision;
   busy = true;
   try {
-    await submit(w, h, sample);
+    await submit(w, h, sample, quick);
     if (ticket === revision) {
       sample++;
       $('dims').textContent = w + ' × ' + h;
       const done = !quick && sample === state.samples;
       $('led').classList.toggle('ready', done);
       $('status').textContent = quick ? 'Preview' : (done ? sample : sample + '/' + state.samples) + ' spp';
-      if (!quick && Math.max(Math.abs(state.panX), Math.abs(state.panY)) * state.zoom * Math.min(w, h) > 16e6)
-        $('status').textContent = 'Precision limit';
+      const level = gpu.level,
+        label = precisionNames[level],
+        limit = level < precisionFor({ ...state, precision: 0 });
+      $('activeMode').hidden = level === 1 && !limit;
+      $('activeMode').textContent = label + (limit ? ' · Precision risk' : '');
+      $('precisionInfo').textContent = limit
+        ? 'Precision may be insufficient at this zoom. Choose Automatic to restore detail.'
+        : level === 1
+          ? 'Direct GPU calculation. Automatic mode increases precision as you zoom.'
+          : label +
+            ' · ' +
+            (gpu.digits ? gpu.digits + ' decimal places' : '64-bit') +
+            ' · ' +
+            gpu.tiles +
+            (gpu.tiles === 1 ? ' reference orbit' : ' reference orbits') +
+            '.';
     }
   } catch (e) {
     fail(e);
@@ -515,12 +584,12 @@ function screenPoint(x, y, zoom) {
 }
 function move(factor, from, to = from) {
   stop();
-  const zoom = clamp(state.zoom * factor, 0.01, 100000);
+  const zoom = clamp(state.zoom * factor, 0.01, MAX_ZOOM);
   if (from && !(state.centerZoom && factor !== 1)) {
     const old = screenPoint(...from, state.zoom),
       next = screenPoint(...to, zoom);
-    state.panX = clamp(state.panX + old[0] - next[0], -10000, 10000);
-    state.panY = clamp(state.panY + old[1] - next[1], -10000, 10000);
+    state.panX = coordinate(state.panX, old[0] - next[0]);
+    state.panY = coordinate(state.panY, old[1] - next[1]);
   }
   state.zoom = zoom;
   cameraInfo();
@@ -532,7 +601,70 @@ function zoomBy(factor, anchor) {
 }
 $('out').onclick = () => zoomBy(0.8);
 $('in').onclick = () => zoomBy(1.25);
-$('zoom').onclick = () => zoomBy(1 / state.zoom);
+$('jump').onclick = $('zoom').onclick = () => cameraDialog();
+function cameraDialog(x = state.panX, y = state.panY, inspect = false) {
+  openDialog(
+    'Go to coordinates',
+    `<form id="cameraForm">
+    <label>Center X<input type="text" name="panX" required maxlength="80"></label>
+    <label>Center Y<input type="text" name="panY" required maxlength="80"></label>
+    <label>Zoom<input type="text" name="zoom" required maxlength="32"></label>
+    <p>Zoom accepts 0.01 to 1e26. Center coordinates retain up to 48 decimal places.</p>
+    <button type="button" class="choice" id="probe">Check raw escape at this point</button>
+    <p id="probeResult" aria-live="polite"></p>
+    <div class="actions"><button type="button" id="one">1×</button><button class="primary">Go to view</button></div>
+  </form>`,
+  );
+  const form = $('cameraForm');
+  form.elements.panX.value = x;
+  form.elements.panY.value = y;
+  form.elements.zoom.value = state.zoom >= 1e6 ? state.zoom.toExponential() : state.zoom;
+  form.oninput = () => {
+    $('probeResult').textContent = '';
+  };
+  $('probe').onclick = () => {
+    if (!form.reportValidity()) return;
+    const patch = readCamera();
+    if (!patch) return;
+    const a = pointCount(state, patch.panX, patch.panY, 56),
+      b = pointCount(state, patch.panX, patch.panY, 72);
+    const fmt = (n) => (n === state.iter ? 'no escape in ' + n + ' steps' : 'escape count ' + n);
+    $('probeResult').textContent =
+      a === b
+        ? '56 and 72 decimal places agree · ' + fmt(a) + '.'
+        : 'Sensitive orbit. At 56 places, ' + fmt(a) + '. At 72 places, ' + fmt(b) + '.';
+  };
+  $('one').onclick = () => {
+    dialog.close();
+    zoomBy(1 / state.zoom);
+  };
+  function readCamera() {
+    const patch = {};
+    for (const k of ['panX', 'panY', 'zoom']) {
+      const box = form.elements[k],
+        str = box.value.trim(),
+        [lo, hi] = extraLimits[k];
+      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(str) || +str < lo || +str > hi) {
+        box.setCustomValidity('Enter a number between ' + lo + ' and ' + hi);
+        box.reportValidity();
+        box.oninput = () => box.setCustomValidity('');
+        return;
+      }
+      patch[k] = k === 'zoom' ? +str : coordinate(str);
+    }
+    return patch;
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const patch = readCamera();
+    if (!patch) return;
+    dialog.close();
+    edit(patch);
+  };
+  if (inspect) $('probe').click();
+  form.elements.zoom.focus();
+  form.elements.zoom.select();
+}
 $('home').onclick = resetCamera;
 $('play').onclick = togglePlay;
 $('focus').onclick = focusMode;
@@ -553,6 +685,11 @@ function gesture() {
 }
 canvas.onpointerdown = (e) => {
   if (e.button !== 0 || pointers.size >= 2) return;
+  if (e.shiftKey && !pointers.size) {
+    const [dx, dy] = screenPoint(e.clientX, e.clientY, state.zoom);
+    cameraDialog(coordinate(state.panX, dx), coordinate(state.panY, dy), true);
+    return;
+  }
   if (!pointers.size) moved = false;
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -592,6 +729,9 @@ document.onkeydown = (e) => {
       break;
     case 'escape':
       if (document.body.classList.contains('focus')) focusMode();
+      break;
+    case 'g':
+      $('zoom').click();
       break;
     case 'r':
       resetCamera();
@@ -727,6 +867,7 @@ $('help').onclick = () =>
     `
   <p><strong>Each sample starts a five-body simulation.</strong> Four vertices pull toward one another and a fifth body in the center. Density scales the initial positions. Z scale sets their depth. Initial speed launches the center body along the space diagonal.</p>
   <p><strong>Inspect the noise.</strong> In Rendering, choose Compare and drag the divider. The raw field counts steps until any speed exceeds the threshold. The filter fades later steps as neighboring trajectories diverge. More samples average additional points inside each pixel. Unlock the footprint to reveal finer detail in large exports.</p>
+  <p><strong>Deep zoom.</strong> Try Blue Rift at 1e8× or Ember Veil at 1e18×. Click the zoom number or press G to enter coordinates. Shift-click a point to check its raw escape count at 56 and 72 decimal places. Automatic precision follows the scale. Increase iterations if the image goes flat. An area with a uniform escape time can contain no more visible boundaries.</p>
   <p><strong>Navigate.</strong> Drag to pan. Scroll, pinch or double-click to zoom. Type into a number box for fine control beyond a slider’s range. The bookmark saves a preset in this browser.</p>
   <p><strong>R</strong> reset camera &nbsp; · &nbsp; <strong>F</strong> focus &nbsp; · &nbsp; <strong>Space</strong> play zoom<br><strong>+ / −</strong> zoom &nbsp; · &nbsp; <strong>⌘ / Ctrl Z</strong> undo &nbsp; · &nbsp; <strong>Shift</strong> to redo</p>
   <p>Fractube © 2025 · WebGPU</p>`,
