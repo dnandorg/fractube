@@ -1,0 +1,797 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const all = (selector) => document.querySelectorAll(selector);
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const icons = {
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  bookmark: 'M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1z',
+  undo: 'M3 11l5-5M3 11l5 5M3 11h11a6 6 0 0 1 6 6v1',
+  redo: 'M21 11l-5-5m5 5-5 5m5-5H10a6 6 0 0 0-6 6v1',
+  help: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0 M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14m0 3v.2',
+  link: 'M10 13.5a4.8 4.8 0 0 0 7.3.2l3-3a5 5 0 0 0-7-7l-1.6 1.6M14 10.5a4.8 4.8 0 0 0-7.3-.2l-3 3a5 5 0 0 0 7 7l1.6-1.6',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4',
+  down: 'M6 9l6 6 6-6',
+  plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
+  target:
+    'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v4m0 12v4M2 12h4m12 0h4m-12 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  play: 'M6 4q0-1.5 1.5-.7l13 8q1 .7 0 1.4l-13 8Q6 21.5 6 20z',
+  pause: 'M7 4h3v16H7zm7 0h3v16h-3z',
+  expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5',
+  shrink: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
+  sliders:
+    'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m-5 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  layers: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+  reset: 'M3 4v6h6M3 10a9 9 0 1 1 .6 6',
+  orbit: 'M12 2a10 10 0 1 0 .01 0M3 5q0-4 7 0t11 12q2 6-6 2T3 5M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  palette:
+    'M12 2a10 10 0 1 0 0 20c4 0-1-5 3-6h2a5 5 0 0 0 5-5c0-5-5-9-10-9zM6 12v.5M9 7v.5M14 6.5V7M18 10v.5',
+  x: 'M6 6l12 12M6 18 18 6',
+};
+const svg = (key) =>
+  `<svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="${icons[key]}"/></svg>`;
+all('[data-icon]').forEach((el) => (el.innerHTML = svg(el.dataset.icon)));
+
+const palettes = {
+  Nebula: '090a14 11122a 211e5b 3f46ab 8d7aff 8cceff ff9564 fff3d8',
+  Lagoon: '03070e 07152a 132753 21448a 257eb5 48dcd6 f5bc88 fff9de',
+  Ember: '0b0611 260e26 631734 a33542 f7643e ffad48 ffe681 fffbea',
+  Aurora: '020811 042832 0a515b 0b908f 66e0a1 b7ffd3 8b9bff fdebff',
+  Blossom: '0d0618 25122e 652363 b14391 fc7196 fba79c ffe0ad fffdf7',
+  Silver: '040509 161920 343943 575e69 878d97 b1b8c2 e2e4e6 ffffff',
+  Classic: 'ff0000 ffff00 00ff00 00ffff 0000ff ff00ff ff0000 ff7f00',
+};
+for (const name in palettes) palettes[name] = palettes[name].split(' ');
+const gradient = (name) => 'linear-gradient(90deg,#' + palettes[name].join(',#') + ')';
+const defaults = {
+  name: 'Astral Bloom',
+  iter: 64,
+  scale: 0.448,
+  dens: 0.075,
+  speed: 0,
+  escape: 1,
+  palette: 'Nebula',
+  cf: 0.54,
+  ph: 1.55,
+  contract: 1.55,
+  brightness: 1,
+  sat: 1,
+  grayscale: false,
+  field: 0,
+  split: 0.5,
+  locked: true,
+  filter: 0.62,
+  samples: 16,
+  res: 1,
+  projection: 1,
+  angle: 45,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  zoomSpeed: 0.15,
+  zoomDirection: false,
+  centerZoom: false,
+};
+const classic = {
+  name: 'Original',
+  angle: 0,
+  scale: 0,
+  dens: 0.06940734641,
+  cf: 0.395,
+  ph: 2.748,
+  palette: 'Classic',
+  grayscale: true,
+  contract: 2,
+  brightness: 1.1,
+  field: 1,
+  samples: 4,
+};
+const presets = [
+  defaults,
+  {
+    name: 'Blue Lace',
+    palette: 'Lagoon',
+    scale: 0.08,
+    angle: 0,
+    dens: 0.079,
+    cf: 0.375,
+    ph: 4.15,
+    filter: 1.05,
+    contract: 1.25,
+    projection: 0,
+    zoom: 1.28,
+  },
+  {
+    name: 'Solar Flare',
+    palette: 'Ember',
+    scale: 0.54,
+    dens: 0.069,
+    angle: 0,
+    ph: 4.42,
+    cf: 0.375,
+    filter: 1.4,
+    contract: 1.2,
+  },
+  {
+    name: 'Tidal Glass',
+    palette: 'Aurora',
+    scale: 0.175,
+    dens: 0.084,
+    ph: 4.56,
+    cf: 0.375,
+    filter: 1.55,
+    contract: 1.12,
+  },
+  {
+    name: 'Wild Orchid',
+    palette: 'Blossom',
+    angle: 0,
+    dens: 0.0694,
+    scale: 0,
+    speed: 0.024,
+    cf: 0.45,
+    ph: 4.2,
+    contract: 1.3,
+  },
+  classic,
+].map((s) => ({ ...defaults, ...s }));
+
+// [caption, slider min, slider max, step, displayed decimals, optional typed limits]
+const controls = {
+  iter: ['Iterations', 4, 256, 1, 0, 1, 512],
+  scale: ['Z scale', -1, 1, 0.00001, 5, -2, 2],
+  dens: ['Density', 0, 0.2, 0.00001, 5, -Math.PI, Math.PI],
+  speed: ['Initial speed', 0, 0.35, 0.00001, 5, -2, 2],
+  cf: ['Frequency', 0, 2, 0.001, 3, 0, 10],
+  ph: ['Phase', 0, 6.284, 0.001, 3],
+  contract: ['Contrast', 0.1, 3, 0.01, 2, 0.001, 4],
+  brightness: ['Brightness', 0, 2, 0.01, 2, 0, 4],
+  sat: ['Saturation', 0, 1, 0.01, 2],
+  escape: ['Escape speed', 0.2, 2, 0.001, 3, 0.01, 10],
+  filter: ['Footprint', 0, 3, 0.01, 2, 0, 10],
+  angle: ['Rotation (°)', -180, 180, 1, 0],
+  zoomSpeed: ['Zoom rate', 0.01, 1, 0.01, 2],
+};
+const groups = {
+  physics: ['iter', 'scale', 'dens', 'speed'],
+  color: ['palette', 'cf', 'ph', 'contract', 'brightness', 'sat', 'grayscale'],
+  camera: ['angle', 'zoomSpeed', 'zoomDirection', 'centerZoom', 'projection', 'panX', 'panY', 'zoom'],
+  quality: ['split', 'locked', 'filter', 'escape', 'field', 'samples', 'res'],
+};
+const fields = [
+  'Fade trajectories as their spread grows beyond the pixel footprint. Higher values smooth more detail.',
+  'Count whole steps before a body exceeds the escape speed. More samples help resolve fine boundaries.',
+  'Emphasize close passes of the first vertex to the origin, weighted by the filtered lifetime.',
+  'Show the highest speed reached by any body, weighted by the filtered lifetime.',
+  'Drag the divider to compare raw counts on the left with filtered lifetimes on the right. PNGs include both fields.',
+];
+const extraLimits = {
+  zoom: [0.01, 100000],
+  panX: [-10000, 10000],
+  panY: [-10000, 10000],
+  projection: [0, 1],
+  field: [0, 4],
+  split: [0.05, 0.95],
+  samples: [1, 128],
+  res: [0.01, 1],
+};
+function normalized(input) {
+  const clean = { ...defaults };
+  for (const [k, v] of Object.entries(defaults)) {
+    if (!Object.hasOwn(input, k)) continue;
+    const raw = input[k];
+    if (k === 'palette') {
+      if (Object.hasOwn(palettes, raw)) clean[k] = raw;
+    } else if (k === 'name') clean.name = String(raw).slice(0, 40) || 'Custom';
+    else if (typeof v === 'boolean') clean[k] = raw === true || raw === '1';
+    else if (raw !== '' && Number.isFinite(+raw)) {
+      const [, min, max, , digits, lo = min, hi = max] = controls[k] || [];
+      const [l, h] = extraLimits[k] || [lo, hi];
+      const x = clamp(+raw, l, h);
+      clean[k] = digits === 0 || ['field', 'samples', 'projection'].includes(k) ? Math.round(x) : x;
+    }
+  }
+  return clean;
+}
+function readURL() {
+  const q = Object.fromEntries(new URLSearchParams(location.search));
+  if (q.v === '2' || !Object.keys(q).some((k) => Object.hasOwn(defaults, k) || k === 'antialiasing'))
+    return normalized(q);
+  const old = normalized({ ...classic, ...q });
+  old.projection = old.zoom > 1 && old.panX ** 2 + old.panY ** 2 < 3.14 ? 0 : 1;
+  old.samples = q.antialiasing === '0' ? 1 : 4;
+  return old;
+}
+function viewURL() {
+  const url = new URL(location.href);
+  url.hash = '';
+  url.search = '?v=2';
+  for (const [k, v] of Object.entries(state)) url.searchParams.set(k, typeof v === 'boolean' ? +v : v);
+  return url.href;
+}
+
+let state = readURL();
+const back = [],
+  forward = [];
+let lastAction = '',
+  lastWhen = 0;
+function remember(key = '') {
+  const now = performance.now();
+  if (!key || key !== lastAction || now - lastWhen > 550) {
+    back.push({ ...state });
+    if (back.length > 100) back.shift();
+  }
+  forward.length = 0;
+  lastAction = key;
+  lastWhen = now;
+}
+function restore(from, to) {
+  if (!from.length) return;
+  stop();
+  lastAction = '';
+  to.push(state);
+  state = from.pop();
+  refresh();
+}
+function edit(patch, key = '', preview = false) {
+  remember(key);
+  Object.assign(state, patch);
+  refresh(preview);
+}
+function setScene(scene) {
+  stop();
+  remember();
+  state = normalized(scene);
+  refresh();
+  $('dialog').close();
+}
+function displayNumber(k) {
+  const precision = controls[k][4];
+  const row = $(k);
+  row.value = state[k];
+  const pct = (+row.value - row.min) / (row.max - row.min);
+  row.style.setProperty('--at', 100 * pct + '%');
+  const box = $(k + 'Value');
+  if (document.activeElement !== box) box.value = state[k].toFixed(precision);
+}
+for (const group of all('[data-controls]')) {
+  for (const k of group.dataset.controls.split(' ')) {
+    const [title, min, max, step, , lo = min, hi = max] = controls[k];
+    const div = document.createElement('div');
+    div.className = 'control';
+    div.innerHTML = `<div class="row"><label for="${k}">${title}</label>
+      <input id="${k}Value" aria-label="${title} value" title="Enter a value between ${lo} and ${hi}" type="number" step="${step}" min="${lo}" max="${hi}"></div>
+      <input id="${k}" type="range" min="${min}" max="${max}" step="${step}">`;
+    group.append(div);
+    const slider = $(k),
+      number = $(k + 'Value');
+    slider.oninput = () => edit({ [k]: +slider.value }, k, true);
+    slider.onchange = () => {
+      lastAction = '';
+      invalidate();
+    };
+    number.onfocus = () => {
+      number.value = state[k];
+      number.select();
+    };
+    number.onkeydown = (e) => {
+      if (e.key === 'Escape') number.value = state[k];
+      if (['Enter', 'Escape'].includes(e.key)) number.blur();
+    };
+    number.onchange = () => {
+      if (number.value !== '' && +number.value !== state[k])
+        edit({ [k]: normalized({ [k]: number.value })[k] });
+    };
+    number.onblur = () => requestAnimationFrame(() => displayNumber(k));
+  }
+}
+function options(k, values) {
+  for (const [v, label] of values) $(k).add(new Option(label, v));
+}
+options(
+  'samples',
+  [1, 4, 8, 16, 32, 64, 128].map((v) => [v, v + '×' + (v === 1 ? ' · Single sample' : '')]),
+);
+options('res', [
+  [1, '100% · Device resolution'],
+  [0.75, '75%'],
+  [0.5, '50%'],
+  [0.25, '25%'],
+]);
+for (const k of [
+  'field',
+  'projection',
+  'samples',
+  'res',
+  'locked',
+  'grayscale',
+  'centerZoom',
+  'zoomDirection',
+]) {
+  const el = $(k);
+  el.onchange = () =>
+    edit({
+      [k]:
+        el.type === 'checkbox'
+          ? el.checked
+          : ['field', 'projection'].includes(k)
+            ? el.selectedIndex
+            : +el.value,
+    });
+}
+for (const button of all('[data-reset]'))
+  button.onclick = () => {
+    const keys = groups[button.dataset.reset];
+    const preset = [...presets, ...saved()].find((p) => p.name === state.name) ?? defaults;
+    if (keys.includes('zoom')) stop();
+    edit(Object.fromEntries(keys.map((k) => [k, preset[k]])));
+  };
+function panel(render) {
+  $('design').setAttribute('aria-pressed', !render);
+  $('render').setAttribute('aria-pressed', render);
+  $('settings').hidden = !render;
+  $('parameters').hidden = render;
+}
+$('design').onclick = () => panel(false);
+$('render').onclick = () => panel(true);
+$('mobile').onclick = () => document.body.classList.toggle('closed');
+$('undo').onclick = () => restore(back, forward);
+$('redo').onclick = () => restore(forward, back);
+function splitInfo() {
+  $('comparison').style.left = state.split * 100 + '%';
+  $('grip').setAttribute('aria-valuenow', Math.round(state.split * 100));
+}
+$('grip').onpointerdown = (e) => {
+  remember();
+  $('grip').setPointerCapture(e.pointerId);
+};
+$('grip').onpointermove = (e) => {
+  if (!$('grip').hasPointerCapture(e.pointerId)) return;
+  const box = canvas.getBoundingClientRect();
+  state.split = clamp((e.clientX - box.x) / box.width, 0.05, 0.95);
+  splitInfo();
+  cameraInfo();
+  invalidate(true);
+};
+$('grip').onlostpointercapture = () => invalidate();
+$('grip').onkeydown = (e) => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    e.preventDefault();
+    edit({ split: clamp(state.split + (e.key === 'ArrowRight' ? 0.01 : -0.01), 0.05, 0.95) }, 'split');
+  }
+};
+function cameraInfo() {
+  $('zoom').textContent = state.zoom.toFixed(state.zoom >= 100 ? 0 : 2) + '×';
+  $('coords').textContent = 'X   ' + state.panX.toFixed(8) + '\nY   ' + state.panY.toFixed(8);
+  $('undo').disabled = !back.length;
+  $('redo').disabled = !forward.length;
+}
+function refresh(preview = false) {
+  $('name').textContent = state.name;
+  $('paletteName').textContent = state.palette;
+  $('palette').firstElementChild.style.background = gradient(state.palette);
+  for (const k in controls) displayNumber(k);
+  for (const k of ['field', 'projection']) $(k).selectedIndex = state[k];
+  for (const k of ['samples', 'res']) {
+    $(k).value = state[k];
+    if ($(k).selectedIndex < 0) {
+      options(k, [[state[k], k === 'samples' ? state[k] + '×' : Math.round(state[k] * 100) + '%']]);
+      $(k).value = state[k];
+    }
+  }
+  for (const k of ['locked', 'grayscale', 'centerZoom', 'zoomDirection']) $(k).checked = state[k];
+  $('comparison').hidden = state.field !== 4;
+  splitInfo();
+  $('explain').textContent = fields[state.field];
+  $('basis').hidden = $('filter').parentElement.hidden = state.field === 1;
+  $('warning').hidden = Math.abs(state.speed) * Math.sqrt(3) < state.escape * (state.field === 1 ? 1 : 1.1);
+  $('warning').textContent =
+    'The center body escapes on the first step. Lower its initial speed or increase escape speed.';
+  cameraInfo();
+  invalidate(preview);
+}
+
+// Do not build up a queue of obsolete passes. There is at most one submitted
+// pass in flight. Any edit invalidates its history before the next dispatch.
+const canvas = document.querySelector('canvas'),
+  gpu = new FractubeGPU();
+let ready = false,
+  busy = false,
+  frameId = 0,
+  refineTimer = 0,
+  revision = 0,
+  sample = 0;
+let previewing = false,
+  playing = false,
+  previousTime = 0,
+  exporting = false;
+function fail(error) {
+  ready = false;
+  stop();
+  $('led').classList.remove('ready');
+  $('status').textContent = 'Unavailable';
+  $('export').disabled = true;
+  $('error').hidden = false;
+  $('error').textContent = error.message;
+  console.error(error);
+}
+function invalidate(preview = false) {
+  revision++;
+  sample = 0;
+  previewing = preview;
+  clearTimeout(refineTimer);
+  if (preview) refineTimer = setTimeout(() => invalidate(), 145);
+  schedule();
+}
+function schedule() {
+  if (ready && !busy && !frameId && !exporting) frameId = requestAnimationFrame(frame);
+}
+function dimensions(preview = false) {
+  const x = canvas.clientWidth || 1,
+    y = canvas.clientHeight || 1;
+  const maxPixels = Math.min(8e6, gpu.device.limits.maxStorageBufferBindingSize / 16);
+  const target = preview ? (state.speed ? 260000 : 540000) : maxPixels;
+  const scale = Math.min(devicePixelRatio * state.res, Math.sqrt(target / (x * y)), 8192 / Math.max(x, y));
+  return [Math.max(1, Math.floor(x * scale)), Math.max(1, Math.floor(y * scale))];
+}
+function submit(w, h, i) {
+  // Fit the short axis. A locked footprint keeps the same colors on a
+  // high-DPI screen or PNG. Unlocked, use the actual target pixel width.
+  const fit = Math.min(w / h, 1);
+  const reference = state.locked ? 720 / fit : h;
+  return gpu.draw({ ...state, zoom: state.zoom * fit }, w, h, i, reference);
+}
+async function frame(now) {
+  frameId = 0;
+  if (!ready || exporting) return;
+  if (playing) {
+    const dt = Math.min(0.08, (now - previousTime) / 1000);
+    previousTime = now;
+    const direction = state.zoomDirection ? -1 : 1;
+    state.zoom = clamp(state.zoom * Math.exp(direction * state.zoomSpeed * 1.2 * dt), 0.01, 100000);
+    if (state.zoom === 0.01 || state.zoom === 100000) stop();
+    cameraInfo();
+    sample = 0;
+  }
+  const quick = previewing || playing;
+  const [w, h] = dimensions(quick);
+  const ticket = revision;
+  busy = true;
+  try {
+    await submit(w, h, sample);
+    if (ticket === revision) {
+      sample++;
+      $('dims').textContent = w + ' × ' + h;
+      const done = !quick && sample === state.samples;
+      $('led').classList.toggle('ready', done);
+      $('status').textContent = quick ? 'Preview' : (done ? sample : sample + '/' + state.samples) + ' spp';
+      if (!quick && Math.max(Math.abs(state.panX), Math.abs(state.panY)) * state.zoom * Math.min(w, h) > 16e6)
+        $('status').textContent = 'Precision limit';
+    }
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+    if (ticket !== revision || playing || (!previewing && sample < state.samples)) schedule();
+  }
+}
+new ResizeObserver(() => invalidate(true)).observe($('view'));
+window.addEventListener('resize', () => invalidate(true));
+function stop() {
+  if (!playing) return;
+  playing = false;
+  $('play').innerHTML = svg('play');
+  $('play').setAttribute('aria-pressed', false);
+  invalidate();
+}
+function togglePlay() {
+  if (playing) return stop();
+  remember();
+  playing = true;
+  previousTime = performance.now();
+  $('play').innerHTML = svg('pause');
+  $('play').setAttribute('aria-pressed', true);
+  invalidate();
+}
+function focusMode() {
+  const on = document.body.classList.toggle('focus');
+  $('focus').innerHTML = svg(on ? 'shrink' : 'expand');
+  $('focus').setAttribute('aria-pressed', on);
+}
+function resetCamera() {
+  stop();
+  edit({ zoom: 1, panX: 0, panY: 0 });
+}
+function screenPoint(x, y, zoom) {
+  const b = canvas.getBoundingClientRect();
+  const dx = x - b.x - b.width / 2,
+    dy = b.y + b.height / 2 - y;
+  const a = (state.angle * Math.PI) / 180,
+    c = Math.cos(a),
+    s = Math.sin(a);
+  const unit = 2 / (Math.min(b.width, b.height) * zoom);
+  return [(dx * c - dy * s) * unit, (dx * s + dy * c) * unit];
+}
+function move(factor, from, to = from) {
+  stop();
+  const zoom = clamp(state.zoom * factor, 0.01, 100000);
+  if (from && !(state.centerZoom && factor !== 1)) {
+    const old = screenPoint(...from, state.zoom),
+      next = screenPoint(...to, zoom);
+    state.panX = clamp(state.panX + old[0] - next[0], -10000, 10000);
+    state.panY = clamp(state.panY + old[1] - next[1], -10000, 10000);
+  }
+  state.zoom = zoom;
+  cameraInfo();
+  invalidate(true);
+}
+function zoomBy(factor, anchor) {
+  remember('wheel');
+  move(factor, anchor);
+}
+$('out').onclick = () => zoomBy(0.8);
+$('in').onclick = () => zoomBy(1.25);
+$('zoom').onclick = () => zoomBy(1 / state.zoom);
+$('home').onclick = resetCamera;
+$('play').onclick = togglePlay;
+$('focus').onclick = focusMode;
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 500 : 1);
+  zoomBy(Math.exp(clamp(-delta * (e.ctrlKey ? 0.009 : 0.002), -0.6, 0.6)), [e.clientX, e.clientY]);
+};
+canvas.ondblclick = (e) => zoomBy(2, [e.clientX, e.clientY]);
+const pointers = new Map();
+let moved = false;
+function gesture() {
+  const [a, b = a] = pointers.values();
+  return {
+    point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+    dist: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])),
+  };
+}
+canvas.onpointerdown = (e) => {
+  if (e.button !== 0 || pointers.size >= 2) return;
+  if (!pointers.size) moved = false;
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+};
+canvas.onpointermove = (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  if (!moved) {
+    remember();
+    moved = true;
+  }
+  const before = gesture();
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  const after = gesture();
+  move(after.dist / before.dist, before.point, after.point);
+};
+canvas.onlostpointercapture = (e) => {
+  pointers.delete(e.pointerId);
+  if (moved && !pointers.size) invalidate();
+};
+document.onkeydown = (e) => {
+  if ($('dialog').open || e.target.matches('input,select')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    $(e.shiftKey ? 'redo' : 'undo').click();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  switch (e.key.toLowerCase()) {
+    case ' ':
+      if (!e.target.matches('button')) {
+        e.preventDefault();
+        togglePlay();
+      }
+      break;
+    case 'f':
+      focusMode();
+      break;
+    case 'escape':
+      if (document.body.classList.contains('focus')) focusMode();
+      break;
+    case 'r':
+      resetCamera();
+      break;
+    case '=':
+    case '+':
+      zoomBy(1.25);
+      break;
+    case '-':
+      zoomBy(0.8);
+      break;
+    case '?':
+      $('help').click();
+      break;
+  }
+};
+
+// Presets and snapshots
+const dialog = $('dialog'),
+  content = $('content');
+let toastTimer;
+function notify(msg) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = msg;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 2600);
+}
+function openDialog(title, html = '') {
+  stop();
+  $('title').textContent = title;
+  content.innerHTML = html;
+  if (!dialog.open) dialog.showModal();
+}
+$('close').onclick = () => dialog.close();
+dialog.oncancel = (e) => {
+  if (exporting) e.preventDefault();
+};
+dialog.onclick = (e) => {
+  if (e.target !== dialog || exporting) return;
+  const r = dialog.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+};
+$('palette').onclick = () => {
+  openDialog('Color palette');
+  for (const name in palettes) {
+    const button = document.createElement('button');
+    button.className = 'choice';
+    button.setAttribute('aria-pressed', state.palette === name);
+    button.innerHTML = `${name}<span class="swatch" style="background:${gradient(name)}"></span>`;
+    button.onclick = () => {
+      edit({ palette: name, grayscale: false });
+      dialog.close();
+    };
+    content.append(button);
+  }
+};
+const storageKey = 'fractube.scenes.2';
+function saved() {
+  try {
+    return JSON.parse(localStorage.getItem(storageKey) || '[]').map(normalized);
+  } catch {
+    return [];
+  }
+}
+function persist(list) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(list));
+    return true;
+  } catch {
+    notify('Storage unavailable. Use Share to keep a link.');
+    return false;
+  }
+}
+$('presets').onclick = () => {
+  openDialog('Presets', '<div class="presets"></div>');
+  presets.forEach((s, i) => {
+    const button = document.createElement('button');
+    button.innerHTML = `<img alt="" src="previews/${i}.webp">${s.name}`;
+    button.setAttribute('aria-pressed', s.name === state.name);
+    button.onclick = () => setScene(s);
+    content.firstChild.append(button);
+  });
+  const list = saved();
+  if (list.length) content.insertAdjacentHTML('beforeend', '<br><strong>On this device</strong>');
+  list.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = '<button></button><button aria-label="Remove preset">' + svg('x') + '</button>';
+    row.firstChild.textContent = s.name;
+    row.firstChild.onclick = () => setScene(s);
+    row.lastChild.onclick = () => {
+      if (row.lastChild.textContent !== 'Remove') {
+        row.lastChild.textContent = 'Remove';
+        return;
+      }
+      if (persist(list.filter((_, index) => index !== i))) $('presets').click();
+    };
+    content.append(row);
+  });
+};
+$('save').onclick = () => {
+  openDialog(
+    'Save preset',
+    '<form><label>Name<input type="text" maxlength="40" required placeholder="My exploration" autofocus></label><div class="actions"><button class="primary">Save on this device</button></div></form>',
+  );
+  const input = content.querySelector('input');
+  input.focus();
+  content.querySelector('form').onsubmit = (e) => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    const s = { ...state, name: input.value.trim() };
+    if (persist([s, ...saved()])) {
+      setScene(s);
+      notify('Preset saved');
+    } else dialog.close();
+  };
+};
+$('share').onclick = async () => {
+  stop();
+  const url = viewURL();
+  try {
+    await navigator.clipboard.writeText(url);
+    notify(location.protocol === 'file:' ? 'Local file link copied' : 'View link copied');
+  } catch {
+    openDialog('Copy view link', '<input type="text" readonly aria-label="View link">');
+    content.firstChild.value = url;
+    content.firstChild.select();
+  }
+};
+$('help').onclick = () =>
+  openDialog(
+    'Exploring Fractube',
+    `
+  <p><strong>Each sample starts a five-body simulation.</strong> Four vertices pull toward one another and a fifth body in the center. Density scales the initial positions. Z scale sets their depth. Initial speed launches the center body along the space diagonal.</p>
+  <p><strong>Inspect the noise.</strong> In Rendering, choose Compare and drag the divider. The raw field counts steps until any speed exceeds the threshold. The filter fades later steps as neighboring trajectories diverge. More samples average additional points inside each pixel. Unlock the footprint to reveal finer detail in large exports.</p>
+  <p><strong>Navigate.</strong> Drag to pan. Scroll, pinch or double-click to zoom. Type into a number box for fine control beyond a slider’s range. The bookmark saves a preset in this browser.</p>
+  <p><strong>R</strong> reset camera &nbsp; · &nbsp; <strong>F</strong> focus &nbsp; · &nbsp; <strong>Space</strong> play zoom<br><strong>+ / −</strong> zoom &nbsp; · &nbsp; <strong>⌘ / Ctrl Z</strong> undo &nbsp; · &nbsp; <strong>Shift</strong> to redo</p>
+  <p>Fractube © 2025 · WebGPU</p>`,
+  );
+$('export').onclick = () => {
+  stop();
+  const [w, h] = dimensions();
+  openDialog(
+    'Export PNG',
+    `<p>Canvas only · ${state.samples} samples per pixel</p><label>Image size<select id="output"></select></label><div class="actions"><button id="download" class="primary">${svg('download')}Download PNG</button></div>`,
+  );
+  const sizes = [[w, h]];
+  for (const edge of [1920, 2560, 3840]) {
+    const ratio = Math.min(edge / Math.max(w, h), Math.sqrt(8e6 / (w * h)));
+    const x = Math.max(1, Math.round(w * ratio)),
+      y = Math.max(1, Math.round(h * ratio));
+    if (!sizes.some(([a, b]) => x === a && y === b)) sizes.push([x, y]);
+  }
+  options(
+    'output',
+    sizes.map(([x, y], i) => [i, x + ' × ' + y + (i === 0 ? ' · Current' : '')]),
+  );
+  $('download').onclick = () => exportPNG(...sizes[+$('output').value]);
+};
+async function exportPNG(w, h) {
+  exporting = true;
+  $('close').disabled = true;
+  content.innerHTML = '<p></p><div class="actions"><button>Cancel</button></div>';
+  let cancelled = false;
+  content.querySelector('button').onclick = () => (cancelled = true);
+  try {
+    while (busy) await new Promise((resolve) => requestAnimationFrame(resolve));
+    for (let i = 0; i < state.samples; i++) {
+      if (cancelled || !ready) return;
+      content.firstChild.textContent = 'Rendering ' + w + ' × ' + h + ' · ' + (i + 1) + ' / ' + state.samples;
+      const submitted = submit(w, h, i);
+      if (i + 1 === state.samples) {
+        // Snapshot inside the submission task, before the swap chain presents.
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('PNG encoding failed');
+        if (!cancelled) {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'Fractube-' + Date.now() + '.png';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        }
+      }
+      await submitted;
+    }
+  } catch (e) {
+    notify(e.message);
+  } finally {
+    exporting = false;
+    $('close').disabled = false;
+    dialog.close();
+    invalidate();
+  }
+}
+refresh();
+gpu
+  .init(canvas, fail)
+  .then(() => {
+    ready = true;
+    $('export').disabled = false;
+    invalidate();
+  })
+  .catch(fail);
