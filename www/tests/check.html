@@ -3,9 +3,11 @@
 <title>Fractube numerical checks</title>
 <link rel="icon" href="../mark.svg" />
 <pre id="report">Running…</pre>
+<script src="../systems.js"></script>
 <script src="../orbits.js"></script>
 <script src="../kernel.js"></script>
 <script src="../gpu.js"></script>
+<script src="../inspector.js"></script>
 <script src="../video.js"></script>
 <script>
   'use strict';
@@ -242,6 +244,116 @@
       'small camera offsets survive and reverse',
     );
   }
+  // Integrate all directed forces independently in doubles. Check each body,
+  // not just the color, which can hide a wrong sign or an unused coordinate.
+  async function checkSystems() {
+    const w = 17,
+      h = 13,
+      x = 6,
+      y = 4;
+    const px = (2 * x + 1 - w) / h,
+      py = (h - 1 - 2 * y) / h;
+    let worst = 0,
+      tested = 0;
+    const counts = { triangle: 3, tetrahedron: 4, cube: 8, octahedron: 6, dodecahedron: 20, icosahedron: 12 };
+    for (const [shape, n] of Object.entries(counts))
+      for (const core of [true, false]) {
+        for (let dimension = 2; dimension <= 5; dimension++) {
+          const s = {
+            ...config,
+            shape,
+            core,
+            dimension,
+            wScale: -0.31,
+            vScale: 0.24,
+            field: 0,
+            projection: 0,
+            iter: 4,
+            escape: 10,
+            speed: 0.021,
+            normalizeForce: core,
+            precision: 1,
+          };
+          const spec = systemSpec(s),
+            count = n + Number(core);
+          if (spec.count !== count) throw Error('Incorrect vertex count on ' + shape);
+          const sizes = [px, py, s.scale, s.wScale, s.vScale];
+          const positions = spec.rows.map((r) => r.map((v, k) => v * s.dens * sizes[k]));
+          const velocities = positions.map((r, i) => r.map(() => (i === (core ? n : 0) ? s.speed : 0)));
+          const { data } = await gpu.draw(s, w, h, 0, 720, gpu.context, { probe: [x, y] });
+          const frames = decodeTrace(data, spec);
+          if (frames.length !== 5) throw Error('Unexpected stop on ' + shape);
+          for (let step = 0; step < frames.length; step++) {
+            if (step > 0) {
+              positions.forEach((p, i) => {
+                positions.forEach((q, j) => {
+                  if (i === j) return;
+                  const r = q.map((a, k) => a - p[k]);
+                  const f = (core ? 5 / count : 1) / Math.pow(1 + Math.hypot(...r) ** 2, 1.5);
+                  r.forEach((a, k) => (velocities[i][k] += a * f));
+                });
+              });
+              positions.forEach((p, i) => p.forEach((_, k) => (p[k] += velocities[i][k])));
+            }
+            frames[step].bodies.forEach((b, i) => {
+              for (let k = 0; k < dimension; k++)
+                worst = Math.max(
+                  worst,
+                  Math.abs(b.p[k] - positions[i][k]),
+                  Math.abs(b.v[k] - velocities[i][k]),
+                );
+            });
+          }
+          tested++;
+        }
+      }
+    check(
+      tested === 48 && worst < 0.0001,
+      '48 shape, core and dimension combinations · max state error ' + worst.toExponential(3),
+    );
+    for (const field of [0, 1]) {
+      const s = {
+        ...config,
+        shape: 'cube',
+        core: true,
+        dimension: 5,
+        wScale: 0.17,
+        vScale: -0.11,
+        speed: 0.017,
+        field,
+        precision: 1,
+      };
+      const film = await lifetimes(s, w, h);
+      const probe = async (scene) =>
+        decodeTrace(
+          (await gpu.draw(scene, w, h, 0, 720, gpu.context, { probe: [x, y] })).data,
+          systemSpec(scene),
+        );
+      const trace = await probe(s);
+      check(
+        Math.abs(trace.at(-1).age - film[w * y + x]) < 0.001,
+        '5D GPU trace matches center sample · field ' + field,
+      );
+      for (const precision of [2, 3]) {
+        const deep = await probe({ ...s, precision });
+        check(
+          Math.abs(deep.at(-1).age - trace.at(-1).age) < 0.03,
+          '5D displacement consistency · field ' + field + ' precision ' + precision,
+        );
+      }
+      if (field === 1)
+        check(pointCount(s, px, py, 56) === trace.at(-1).age, '5D multiprecision escape count');
+    }
+    const mirrored = { ...config, shape: 'tetrahedron', core: true, dimension: 3, speed: 0, field: 0 };
+    const result = await gpu.draw(mirrored, w, h, 0, 720, gpu.context, { probe: [w - 1 - x, h - 1 - y] });
+    const trace = decodeTrace(result.data, systemSpec(mirrored));
+    check(
+      result.pixel[0] === x &&
+        result.pixel[1] === y &&
+        trace.every((f) => f.bodies[4].speed === 0 && f.bodies[2].p[0] === -f.bodies[0].p[0]),
+      'reflected source pixel, stationary core and signed copies',
+    );
+  }
   function checkMotion() {
     const base = Object.freeze({ ...config, panX: '3.141592653589793238462643383279502884197169' });
     const path = { mode: 'zoom', from: 1e18, to: 1e20, motion: 'linear', count: 25 };
@@ -267,6 +379,7 @@
     await gpu.init(canvas, fail);
     report.textContent = 'Reference vs GPU, mean error in 8-bit levels';
     checkMotion();
+    await checkSystems();
     const w = 35,
       h = 29;
     for (const speed of [0, 0.027])

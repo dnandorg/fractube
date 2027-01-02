@@ -7,11 +7,13 @@
     <title>Fractube · Fractal explorer</title>
     <link rel="icon" href="mark.svg" />
     <link rel="stylesheet" href="style.css" />
+    <script defer src="systems.js"></script>
     <script defer src="orbits.js"></script>
     <script defer src="kernel.js"></script>
     <script defer src="gpu.js"></script>
     <script defer src="vendor/mp4-muxer.js"></script>
     <script defer src="video.js"></script>
+    <script defer src="inspector.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -52,10 +54,8 @@
     </header>
     <main>
       <div id="view">
-        <canvas
-          aria-label="Interactive five-body fractal. Drag to move, scroll to zoom."
-          tabindex="0"
-        ></canvas>
+        <canvas aria-label="Interactive N-body fractal. Drag to move, scroll to zoom." tabindex="0"></canvas>
+        <button id="pickHint" hidden>Pick a pixel · Cancel</button>
         <div id="error" hidden role="alert"></div>
         <div class="hud">
           <b id="led"></b>WebGPU<span id="activeMode" hidden></span><span id="status">Starting…</span>
@@ -112,7 +112,20 @@
                 data-icon="reset"
               ></button>
             </h2>
-            <div data-controls="iter scale dens speed"></div>
+            <div class="systemControls">
+              <label>System<select id="system"></select></label>
+              <label>Space<select id="dimension"></select></label>
+            </div>
+            <button id="inspect" aria-pressed="false" title="Pick a pixel to trace its bodies (K)">
+              <i data-icon="target"></i>Inspect pixel <kbd>K</kbd>
+            </button>
+            <div data-controls="iter scale wScale vScale dens speed"></div>
+            <label
+              id="normalizeRow"
+              class="check"
+              title="Scale every pair force by 5 divided by the number of bodies"
+              >Scale force by 5/N<input type="checkbox" id="normalizeForce"
+            /></label>
             <p id="warning" hidden></p>
           </section>
           <section>

@@ -2,7 +2,7 @@
 
 [Launch Fractube](https://dnandorg.github.io/fractube/) · [Rendering notes](www/RENDERING.md) · [Run numerical checks](https://dnandorg.github.io/fractube/tests/check.html)
 
-Explore a five-body fractal in WebGPU. Each screen location sets the initial positions of four vertices around a central body. Compare the original speed threshold with a continuous field that tracks how quickly nearby trajectories separate.
+Explore an N-body fractal in WebGPU. A pixel sets the initial positions of a dynamical system. Watch the bodies move, inspect each kick and drift, and compare the raw speed threshold with a filtered field that tracks how quickly nearby trajectories separate.
 
 [![Astral Bloom](www/previews/0.webp)](https://dnandorg.github.io/fractube/)
 
@@ -10,9 +10,15 @@ Open `www/index.html` in a browser with WebGPU and hardware acceleration. No bui
 
 Start with **Original** in the preset menu. In **Rendering**, select **Compare · Raw / filtered** and drag the divider. Scroll to zoom, drag to pan, press F to focus, and press R to reset the camera.
 
+## Inspect a system
+
+Open [a triangle in 2D](https://dnandorg.github.io/fractube/?v=2&shape=triangle&dimension=2&core=0), [the original five bodies in 3D](https://dnandorg.github.io/fractube/) or [an octahedron with a core in 5D](https://dnandorg.github.io/fractube/?v=2&shape=octahedron&dimension=5&core=1&zoom=1.5&vScale=0.045&samples=4). The **System** menu offers the triangle and all five Platonic solids with or without a core. **Space** sets the number of coordinates in the physics.
+
+Press **K** and tap the image. Step zero shows the starting geometry. Play or use the arrow keys to advance. Select a body, open **Forces** to compare its neighbors, or export the recorded states as CSV. See [the inspector and dimension conventions](www/RENDERING.md#inspect-a-pixel).
+
 ## Video
 
-Choose **Export → Render video** or the camera icon beside Play. Preview a zoom around the current center or sweep the initial Z scale. Set the endpoints, timing and frame size, then render a silent H.264 MP4 locally. Each output frame gets its own WebGPU render, even when the simulation runs slower than playback. Use a WebGPU browser with a WebCodecs H.264 encoder.
+Choose **Export → Render video** or the camera icon beside Play. Preview a zoom around the current center or sweep Z, W or V where available. Set the endpoints, timing and frame size, then render a silent H.264 MP4 locally. Each output frame gets its own WebGPU render, even when the simulation runs slower than playback. Use a WebGPU browser with a WebCodecs H.264 encoder.
 
 Try **Astral Bloom** with **Z slice**, 0.448 → 0.368, **Loop** and 10 seconds. See [video controls and rendering details](www/RENDERING.md#render-a-video).
 

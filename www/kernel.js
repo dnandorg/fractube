@@ -8,8 +8,9 @@ struct Settings {
   rotation: vec2f, projection: u32, field: u32,
   frequency: f32, phase: f32, contrast: f32, gain: f32,
   saturation: f32, legacy: u32, mirror: u32, gray: u32,
-  split: f32,
+  split: f32, probeX:u32, probeY:u32, count:u32,
   palette: array<vec4f, 8>,
+  extra:vec4f, vertices:array<vec4f,42>,
 }
 @group(0) @binding(0) var<uniform> u: Settings;
 @group(0) @binding(1) var<storage, read_write> film: array<vec4f>;
@@ -71,6 +72,33 @@ fn observe(t: Trace, v2: f32, radius2: f32, width2: f32) -> Trace {
   return Trace(w, t.age+w, t.light+w/(0.004+radius2), max(t.peak,w*speed));
 }
 
+// Only the single-invocation inspector pipeline records states. The renderer
+// specializes these branches away and uses the same integration functions.
+override recording: bool = false;
+override expanded: bool = false;
+@group(0) @binding(4) var<storage, read_write> history: array<vec4f>;
+fn recordState(step:u32,t:Trace){
+  history[0]=vec4f(f32(step),f32(mode),0,0);
+  history[1u+step*64u]=vec4f(t.weight,t.age,t.light,t.peak);
+}
+fn save(step:u32,i:u32,p:vec4f,v:vec4f,q:f32,dq:f32,t:Trace){
+  let j=2u+step*64u+3u*i;
+  history[j]=p; history[j+1u]=v; history[j+2u]=vec4f(q,dq,0,0);
+  if(i==0u){recordState(step,t);}
+}
+fn save3(step:u32,i:u32,p:Jet,v:Jet,t:Trace) {
+  save(step,i,vec4f(p[0]+position(i),0),vec4f(v[0]+velocity(i),0),0.,0.,t);
+}
+fn saveMirror(step:u32,p:Jet,v:Jet,t:Trace){
+  let a=vec4f(p[0]+position(0u),0); let b=vec4f(v[0]+velocity(0u),0);
+  save(step,0u,a,b,0.,0.,t);
+  let s=vec4f(1,-1,-1,0);
+  save(step,1u,a*s,b*s,0.,0.,t);
+  save(step,2u,a*s.yxyw,b*s.yxyw,0.,0.,t);
+  save(step,3u,a*s.yyxw,b*s.yyxw,0.,0.,t);
+  save(step,4u,vec4f(0),vec4f(0),0.,0.,t);
+}
+
 // With the fifth body stationary the even sign flips form an invariant
 // group. All four moving bodies are reflected copies and the origin stays
 // fixed. Only the representative (+,+,+) has to be advanced.
@@ -78,6 +106,7 @@ fn symmetric(seed: Jet) -> Trace {
   var p = seed;
   var v = Jet();
   var t = Trace(1,0,0,0);
+  if(recording){saveMirror(0u,p,v,t);}
   for (var i = 0u; i < u.steps; i++) {
     let c = position(0u);
     let a = force(stretch(p,vec3f(0,2,2)), c*vec3f(0,2,2))
@@ -89,6 +118,7 @@ fn symmetric(seed: Jet) -> Trace {
     let absoluteP = p[0]+position(0u);
     let absoluteV = v[0]+velocity(0u);
     t = observe(t, norm2(absoluteV), norm2(absoluteP), spread(p));
+    if(recording){saveMirror(i+1u,p,v,t);}
     // Once the orbit has separated appreciably, its displacement is no
     // longer small. Continue in ordinary coordinates to avoid cancellation.
     if (deep && relative && norm2(p[0]) > 0.25) {
@@ -110,6 +140,13 @@ fn general(seed: Jet) -> Trace {
   var va = Jet(); var vb = Jet(); var vc = Jet(); var vd = Jet();
   var ve = Jet(select(vec3f(u.kick),vec3f(0),deep),vec3f(0),vec3f(0));
   var t = Trace(1,0,0,0);
+  if(recording){
+    save3(0u,0u,a,va,t);
+    save3(0u,1u,b,vb,t);
+    save3(0u,2u,c,vc,t);
+    save3(0u,3u,d,vd,t);
+    save3(0u,4u,e,ve,t);
+  }
   for (var i = 0u; i < u.steps; i++) {
     let pa = position(0u); let pb = position(1u); let pc = position(2u);
     let pd = position(3u); let pe = position(4u);
@@ -126,6 +163,13 @@ fn general(seed: Jet) -> Trace {
     let v2 = max(max(norm2(va[0]+velocity(0u)),norm2(vb[0]+velocity(1u))),max(norm2(vc[0]+velocity(2u)),max(norm2(vd[0]+velocity(3u)),norm2(ve[0]+velocity(4u)))));
     let width2 = max(max(spread(a),spread(b)),max(spread(c),max(spread(d),spread(e))));
     t = observe(t, v2, norm2(a[0]+position(0u)), width2);
+  if(recording){
+    save3(i+1u,0u,a,va,t);
+    save3(i+1u,1u,b,vb,t);
+    save3(i+1u,2u,c,vc,t);
+    save3(i+1u,3u,d,vd,t);
+    save3(i+1u,4u,e,ve,t);
+  }
     if (deep && relative && max(max(norm2(a[0]),norm2(b[0])),max(norm2(c[0]),max(norm2(d[0]),norm2(e[0])))) > 0.25) {
       a[0]+=position(0u); va[0]+=velocity(0u);
       b[0]+=position(1u); vb[0]+=velocity(1u);
@@ -135,6 +179,98 @@ fn general(seed: Jet) -> Trace {
       relative=false;
     }
     if (t.weight < 0.0001) { break; }
+  }
+  return t;
+}
+
+// For 2–5D bodies, store XYZW and the fifth coordinate separately.
+// Each contains the coordinate and both screen derivatives. Inactive axes
+// are zero in all templates, velocities and reference states.
+fn many(seed: Jet) -> Trace {
+  var p: array<mat3x4f,21>;
+  var v: array<mat3x4f,21>;
+  var q: array<vec3f,21>;
+  var dq: array<vec3f,21>;
+  var base: array<vec4f,21>;
+  var fifth: array<f32,21>;
+  var t = Trace(1,0,0,0);
+  for(var i=0u;i<u.count;i++){
+    let a = u.vertices[2u*i];
+    let b = u.vertices[2u*i+1u];
+    let w = select(u.extra.x*u.density,0.,deep);
+    p[i] = mat3x4f(a*vec4f(seed[0],w),a*vec4f(seed[1],0),a*vec4f(seed[2],0));
+    q[i].x = select(b.x*u.extra.y*u.density,0.,deep);
+    v[i][0] = select(vec4f(b.y,b.y,b.z,b.w),vec4f(0),deep);
+    dq[i].x = select(u.extra.w*b.y,0.,deep);
+    if(deep){
+      base[i]=atlas[row+3u*i];
+      fifth[i]=atlas[row+3u*i+2u].x;
+    }
+    if(recording){
+      var bv=vec4f(0); var bq=0.;
+      if(deep){bv=atlas[row+3u*i+1u]; bq=atlas[row+3u*i+2u].y;}
+      save(0u,i,p[i][0]+base[i],v[i][0]+bv,q[i].x+fifth[i],dq[i].x+bq,t);
+    }
+  }
+  for(var step=0u;step<u.steps;step++){
+    for(var i=0u;i<u.count;i++){
+      var vi=v[i]; var di=dq[i];
+      for(var j=i+1u;j<u.count;j++){
+        let r=p[j]-p[i]; let h=q[j]-q[i];
+        let b=base[j]-base[i]; let c=fifth[j]-fifth[i];
+        let a=b+r[0]; let z=c+h.x;
+        let inv=inverseSqrt(1.+dot(a,a)+z*z);
+        let f=inv*inv*inv*u.extra.z;
+        var kick=r[0]*f;
+        var dh=vec3f(h.x*f,0,0);
+        if(deep && relative){
+          let u0=inverseSqrt(1.+dot(b,b)+c*c);
+          let delta=dot(r[0],2.*b+r[0])+h.x*(2.*c+h.x);
+          let uv=u0*inv;
+          let corr=delta*uv*uv*(u0*u0+uv+inv*inv)/(u0+inv)*u.extra.z;
+          kick-=b*corr; dh.x-=c*corr;
+        }
+        var acc=mat3x4f(kick,vec4f(0),vec4f(0));
+        if(!rawOnly){
+          let dx=3.*inv*inv*(dot(a,r[1])+z*h.y);
+          let dy=3.*inv*inv*(dot(a,r[2])+z*h.z);
+          acc[1]=(r[1]-a*dx)*f; acc[2]=(r[2]-a*dy)*f;
+          dh.y=(h.y-z*dx)*f; dh.z=(h.z-z*dy)*f;
+        }
+        vi+=acc; v[j]-=acc;
+        di+=dh; dq[j]-=dh;
+      }
+      v[i]=vi; dq[i]=di;
+    }
+    row+=3u*u.count;
+    var maxV=0.; var radius=0.; var width=0.; var delta2=0.;
+    for(var i=0u;i<u.count;i++){
+      p[i]+=v[i]; q[i]+=dq[i];
+      var bv=vec4f(0); var bq=0.;
+      if(deep && relative){
+        base[i]=atlas[row+3u*i]; bv=atlas[row+3u*i+1u];
+        let pair=atlas[row+3u*i+2u];
+        fifth[i]=pair.x; bq=pair.y;
+        delta2=max(delta2,dot(p[i][0],p[i][0])+q[i].x*q[i].x);
+      }
+      let pos=p[i][0]+base[i]; let vel=v[i][0]+bv;
+      let h=q[i].x+fifth[i]; let speed=dq[i].x+bq;
+      maxV=max(maxV,dot(vel,vel)+speed*speed);
+      if(i==0u){radius=dot(pos,pos)+h*h;}
+      if(!rawOnly){width=max(width,dot(p[i][1],p[i][1])+dot(p[i][2],p[i][2])+dot(q[i].yz,q[i].yz));}
+      if(recording){save(step+1u,i,pos,vel,h,speed,t);}
+    }
+    t=observe(t,maxV,radius,width);
+    if(recording){recordState(step+1u,t);}
+    if(t.weight<0.0001){break;}
+    if(deep && relative && delta2>0.25){
+      for(var i=0u;i<u.count;i++){
+        p[i][0]+=base[i]; q[i].x+=fifth[i];
+        v[i][0]+=atlas[row+3u*i+1u]; dq[i].x+=atlas[row+3u*i+2u].y;
+        base[i]=vec4f(0); fifth[i]=0.;
+      }
+      relative=false;
+    }
   }
   return t;
 }
@@ -163,7 +299,12 @@ fn shade(t: Trace) -> vec3f {
 }
 
 @compute @workgroup_size(8,8)
-fn integrate(@builtin(global_invocation_id) id: vec3u) {
+fn integrate(@builtin(global_invocation_id) invocation: vec3u) {
+  var id=invocation;
+  if(recording){
+    if(any(id.xy!=vec2u(0))){return;}
+    id=vec3u(u.probeX,u.probeY,0);
+  } else { id.y += u.probeY; }
   let extent = select(u.size, (u.size+1u)/2u, u.mirror == 1u);
   if (any(id.xy >= extent)) { return; }
   // The R2 low-discrepancy sequence always starts at the pixel center.
@@ -199,7 +340,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3u) {
   let dp = select(slope*u.footprint,vec2f(0),mode==1u);
   let seed = Jet(vec3f(xy,select(u.height,0.,deep)),vec3f(dp.x,0,0),vec3f(0,dp.y,0))*u.density;
   var t: Trace;
-  if (u.kick == 0.0) { t = symmetric(seed); } else { t = general(seed); }
+  if (expanded) { t = many(seed); } else if (u.kick == 0.0) { t = symmetric(seed); } else { t = general(seed); }
+  if(recording){return;}
   let color = shade(t);
   let index = id.y*extent.x + id.x;
   var mean = color*color;
