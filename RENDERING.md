@@ -26,8 +26,8 @@ over HTTPS. Saved presets use browser-local storage.
    full-precision snapshot. **Export** rerenders the scene and omits the UI.
    In Compare mode the PNG includes both fields without a divider overlay.
 
-Drag to pan. Pinch, scroll or double-click to zoom. R resets the camera to
-the origin at 1× and F toggles focus mode. Space starts or stops auto zoom.
+Drag to pan. Pinch, scroll or double-click to zoom. R resets X and Y to
+zero at 1×, retaining Z and orientation, and F toggles focus mode. Space starts or stops auto zoom.
 The curved arrows in the sidebar restore a section of the selected preset.
 Number boxes allow finer steps and wider limits than some sliders.
 
@@ -61,6 +61,33 @@ quadrant. **Inputs and integration** reports the source when it differs.
    are float32, including absolute states reconstructed from a reference.
    A late chaotic orbit can differ from a higher-precision point check.
 
+## Slice through XYZ space
+
+Open **Prism** and select **Slice**. The bright edge in the diagram marks
+the top of the view. The amber arrow shows the positive normal. Drag the
+diagram or Alt-drag the image to tilt around its center. Set yaw, pitch and
+roll in degrees or snap to XY, XZ or YZ. The center stays fixed as you turn.
+
+- Drag the image to move within the plane. Zoom stays anchored at the cursor
+  unless center zoom is selected. Press G to enter X, Y, Z and zoom.
+- Alt-scroll, use Page Up / Page Down, or drag **Slide along normal** to
+  move perpendicular to the plane. The slider covers ±1 / zoom in world
+  units per gesture and recenters on release. The ± buttons step by 0.05 / zoom.
+- **Center Z** moves along world Z, which can run parallel to a tilted plane.
+  In 2D only roll is available. In 4D and 5D the plane cuts XYZ with W and V fixed.
+
+The sampling plane and the polygon of starting positions play different roles.
+For image-plane coordinates u and v, one pixel samples the field at
+
+    p = center + u right + v up
+    [right up normal] = Ry(yaw) Rx(pitch) Rz(roll)
+
+**Linear** uses p directly. **Sine** uses (sin pₓ, sin pᵧ, p_z).
+The same point gives the same initial conditions from any orientation.
+Filtered color can change because neighboring samples on the two planes
+differ. The filter seeds its two derivatives along right and up, with the
+sine slopes applied to the first two components.
+
 ## Geometry and dimensions
 
 **System** chooses a centered template with one equal-mass body at each
@@ -69,6 +96,9 @@ vertex. Adding a core puts one more equal-mass body at the origin.
 | Template | Vertices | With core |
 | --- | ---: | ---: |
 | Triangle | 3 | 4 |
+| Square | 4 | 5 |
+| Pentagon | 5 | 6 |
+| Hexagon through 20-gon | 6–20 | 7–21 |
 | Tetrahedron | 4 | 5 |
 | Cube | 8 | 9 |
 | Octahedron | 6 | 7 |
@@ -77,46 +107,50 @@ vertex. Adding a core puts one more equal-mass body at the origin.
 
 **Space** selects 2, 3, 4 or 5 active coordinates. The same softened force
 law uses every active component for separation, speed and tangent spread.
-The force exponent stays fixed. The screen
-always varies X and Y. The remaining scales define a slice.
+The force exponent stays fixed.
 
-- In 2D the triangle starts equilateral. Solids use an oblique orthographic
-  projection so the front and back vertices can be distinguished.
-- In 3D the solids use their usual vertex directions, scaled to radius √3.
-  The triangle occupies a plane perpendicular to the diagonal.
-- In 4D and 5D the extra columns are a chosen deformation of the templates.
-  In vertex order, column k starts at sin((i+1)(k+0.73)), with zero-based
-  k = 3 for W and k = 4 for V. Subtract the mean, remove components along
-  earlier columns when the vertex count permits, then normalize to unit
-  RMS. Fewer than D+1 vertices cannot span all D dimensions independently.
-  The W and V controls set the sizes of these coordinates. To recover the
-  original 3D positions, set both to zero. A nonzero launch can still
-  excite those directions.
+- A planar template starts as a regular polygon of radius √2 in 2D. In 3D
+  its two coordinates (a,b) map to ((√3a+b)/2, (−√3a+b)/2, −b).
+  All vertices lie in x+y+z=0 before stretching, at radius √3.
+  For four or more vertices W and V use (a+b)/√2 and (a−b)/√2.
+  Three vertices always span at most a plane and retain their earlier
+  centered W and V coefficients for compatibility.
+- The solids use their usual vertex directions, scaled to radius √3.
+  In 2D they use an oblique orthographic projection. Extra columns in
+  4D and 5D start at sin((i+1)(k+0.73)), with zero-based k = 3 for W and
+  k = 4 for V. Subtract the mean, remove components along earlier columns
+  when rank permits, then normalize to unit RMS.
 
 Multiply each template row componentwise by (Pₓ, Pᵧ, Z, W, V) truncated to
 the selected dimension, then multiply by density. This stretch generally
 changes edge lengths. Initial speed is the starting velocity **per axis**
 of the core, or body 1 without a core. All other bodies start at rest.
-**Scale force by 5/N** defaults on to keep the total attraction comparable
-as the body count N changes. Switch it off for unit pair strength. At five
-bodies both choices coincide, so the control is hidden.
+Stretching keeps the starting polygon and its core coplanar. A nonzero
+launch can carry a body out of that plane.
+
+**Force multiplier** sets M. With **Divide by body count** on, the
+coefficient g for each pair is M / N, including the core in N. The default
+g for a triangle with core is 5 / 4 = 1.25. With the box off, g = M.
+**Unit force** chooses M so g = 1. The slider spans 0 to 12 and the number
+box accepts −100 to 100. Zero turns off attraction, negative values repel.
 
 ## Render a video
 
 Select the camera icon beside Play or choose **Export → Render video**.
 The dialog uses a copy of the current view, including the full-precision
 center, projection, palette, initial speed, iteration budget and precision
-mode. Closing it restores the still view. The camera stays pointed at the
-same center, so pan to the pocket you want first.
+mode. Closing it restores the still view. Pan to the pocket you want first.
 
 - **Zoom** changes magnification geometrically. For a deep dive, load
   **Ember Veil**, enter `1e18` and `1e20`, and choose 10 seconds at 30 fps.
   **Constant speed** covers the same number of doublings each second.
-- **Z slice** varies the initial Z scale linearly before easing. In the
-  original five-body map the four outer bodies start at heights ±density × Z. Every slice is a new run of
-  the simulation. Try **Astral Bloom** from 0.448 to 0.368 with **Loop**.
-  With zero initial speed, reversing the sign of Z reflects the system and
-  gives the same scalar field. A nonzero initial speed breaks this symmetry.
+- **Yaw** rotates around the current center with pitch and roll fixed.
+  Try **Prism** from −25° to 55° in six seconds.
+- **Slide** translates the plane along its normal. Endpoints are signed
+  distances from the current center in world units. Use small relative
+  distances for deep views so the center retains its precision.
+- **Z slice** sweeps the absolute center Z at fixed X and Y. Try
+  **Astral Bloom** from 0.448 to 0.368 with **Loop**.
 - **W** is available in 4D and 5D. **V** is available in 5D. The 2D
   kernel has no slice axis, so it only offers zoom.
 - Drag the timeline to inspect a frame or press Play for a one-sample
@@ -161,7 +195,7 @@ region that survives to the current step limit, try increasing Iterations.
 
 ### How automatic precision works
 
-The decision uses zoom × max(1, |center X|, |center Y|). These are crossover
+The decision uses zoom × max(1, |center X|, |center Y|, |center Z|) in 3D. These are crossover
 heuristics. The dropdown can force any mode for comparison.
 
 - Below 512, **Normal** uses the direct 32-bit GPU map.
@@ -180,7 +214,7 @@ For each pair let R be the reference separation, d its displacement, and
     q = d·(2R+d)
     ΔF = d v³ − R q (uv)² (u² + uv + v²) / (u + v)
 
-This rationalizes the difference of the two forces. Kick and drift the
+Multiply this unit-strength difference by g. Kick and drift the
 offsets directly. Use the actual displaced separation for the screen
 derivatives. This works with all ten interactions as well as the symmetric
 reduction. When a position offset exceeds 0.5 in length, the sample
@@ -196,8 +230,8 @@ counts and moving-center views can take longer to refine.
 ## The original five-body map
 
 Let p be the point on the camera plane after zoom, rotation and translation.
-Choose P(p) = p or (sin pₓ, sin pᵧ). The four initial positions are the even
-sign flips of density × (Pₓ, Pᵧ, Z scale). The fifth starts at the origin.
+Choose P(p) = p or (sin pₓ, sin pᵧ, p_z). The four initial positions are the even
+sign flips of density × P(p). The fifth starts at the origin.
 Only the fifth has an initial velocity, (speed, speed, speed). The speed
 input is a **component**, so the initial magnitude is √3 times its absolute
 value. The other four bodies exert zero net force at the center on step one.
@@ -205,7 +239,7 @@ When this magnitude exceeds the raw escape speed every sample escapes at once.
 
 For each body i, using only pre-step positions, compute
 
-    F(r) = r / (1 + r·r)^(3/2)
+    F(r) = g r / (1 + r·r)^(3/2)
     vᵢ ← vᵢ + Σⱼ≠ᵢ F(xⱼ − xᵢ)
     xᵢ ← xᵢ + vᵢ
 
@@ -234,11 +268,11 @@ Track two tangent vectors for each position and velocity, seeded from the
 derivatives of the chosen projection. For displacement r and tangent h the
 directional derivative is
 
-    DF(r) h = (h − 3 r (r·h)/(1 + r·r)) / (1 + r·r)^(3/2)
+    DF(r) h = g (h − 3 r (r·h)/(1 + r·r)) / (1 + r·r)^(3/2)
 
 Apply this derivative to each relative tangent, then kick and drift the
 tangents in the same order as the bodies. The maximum over bodies of the
-Frobenius norm of the 3×2 position derivative is the estimated spread σ.
+Frobenius norm of the D×2 position derivative is the estimated spread σ.
 It measures how quickly nearby trajectories separate, using the local
 linear approximation. Rotation of the two screen axes preserves this norm.
 
@@ -279,7 +313,7 @@ the cost of more passes. Extremely fine boundaries may still show grain.
   ten forces per step instead of twenty. At zero initial speed the even sign
   flips preserve the orbit and fix the center, so four forces suffice for a
   representative vertex. This reduction is exact in real arithmetic.
-- For centered, zero-speed views at multiples of 45°, reflections and axis
+- For horizontal, centered, zero-speed views at multiples of 45°, reflections and axis
   exchange allow a single quadrant to supply the image. Compare disables
   this optimization. A specialized raw pipeline drops tangent arithmetic.
 - General systems evaluate N(N−1)/2 pairs per step. The interactive canvas
@@ -301,7 +335,8 @@ the cost of more passes. Extremely fine boundaries may still show grain.
 
 Open [tests/check.html](tests/check.html) in a WebGPU browser. The system
 checks compare every body’s position and velocity against double-precision
-directed forces for four steps across all 48 combinations. They also check
+directed forces for four steps across all 184 combinations. They also check
+planarity, the same XYZ point on two slices, tilted filter derivatives,
 5D reference displacements, recorded versus rendered lifetimes, mirrored
 source selection and multiprecision counting.
 

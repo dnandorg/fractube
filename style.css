@@ -837,8 +837,13 @@ dialog:has(#movieForm) {
   background: #0e0e14;
   gap: 3px;
 }
-.motionTabs button {
-  flex: 1;
+#movieFields .motionTabs:has(#pathW:not([hidden])) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#movieFields .motionTabs button {
+  padding: 0 6px;
+  flex: 1 0 auto;
   color: var(--dim);
   height: 31px;
 }
@@ -1269,5 +1274,121 @@ dialog:has(#trace) {
   }
   #trace .traceViews button {
     min-width: 26px;
+  }
+}
+
+nav {
+  padding: 0 12px;
+  gap: 6px;
+}
+nav button {
+  flex: 1 0 auto;
+  padding: 0 5px;
+  gap: 5px;
+  font-size: 12px;
+}
+#slice {
+  flex: 0 0 49px;
+}
+#forceBox {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#forceBox .check {
+  margin: 7px 0 2px;
+  color: #c5c3cf;
+  font-size: 12px;
+}
+#forceReadout,
+#travelValue {
+  color: #cbbaff;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+#unitForce {
+  color: var(--dim);
+  font-size: 12px;
+  height: 26px;
+  padding: 0 4px;
+}
+#planeMap {
+  width: 100%;
+  height: auto;
+  max-height: 200px;
+  display: block;
+  background: radial-gradient(ellipse at center, #1d1b32, #0b0b13);
+  border: 1px solid #343443;
+  border-radius: 10px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  text-align: center;
+}
+#planeMap:active {
+  cursor: grabbing;
+}
+#planeMap text {
+  text-anchor: middle;
+  font:
+    600 11px ui-monospace,
+    monospace;
+}
+.planeViews,
+.slideTrack {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 9px 0;
+}
+.planeViews button,
+.slideTrack button {
+  height: 29px;
+  font-size: 12px;
+  background: var(--control);
+  border-color: #35353d;
+}
+.planeViews button {
+  flex: 1;
+}
+.planeViews button[aria-pressed='true'] {
+  background: #302940;
+  color: #dbcbff;
+  border-color: #9074d0;
+}
+.slideTrack button {
+  font-size: 17px;
+}
+#travel {
+  --at: 50%;
+  margin: 0 6px;
+}
+.sliceHint {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #b1adbf;
+  margin: 9px 0 13px;
+}
+#planeCenter {
+  font:
+    12px/1.7 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #dddaef;
+  padding: 9px 12px;
+  background: #0e0e16;
+  border-radius: 8px;
+}
+#editCenter {
+  margin: 9px 0 0;
+  font-size: 12px;
+}
+#spaceControls [data-controls] {
+  margin-bottom: 13px;
+}
+@media (max-width: 360px) {
+  nav button i {
+    display: none;
   }
 }

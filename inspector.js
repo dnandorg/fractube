@@ -61,18 +61,16 @@ function showTrace(s, result, x, y, w, h) {
         ? v.toExponential(4)
         : Number(v.toPrecision(6)).toString();
   const [ix, iy] = result.pixel;
-  const angle = (s.angle * Math.PI) / 180,
+  const frame = sliceFrame(s),
     unit = 2 / (Math.min(w, h) * s.zoom);
   function world(i, j) {
     const dx = i + 0.5 - w / 2,
       dy = h / 2 - j - 0.5;
-    return [
-      coordinate(s.panX, (dx * Math.cos(angle) - dy * Math.sin(angle)) * unit),
-      coordinate(s.panY, (dx * Math.sin(angle) + dy * Math.cos(angle)) * unit),
-    ];
+    const { panX, panY, scale } = translateCenter(s, sliceOffset(frame, dx, dy, unit));
+    return [panX, panY, scale];
   }
-  const [wx, wy] = world(ix, iy),
-    [pickedX, pickedY] = world(x, y);
+  const [wx, wy, wz] = world(ix, iy),
+    picked = world(x, y).slice(0, dim === 2 ? 2 : 3);
   const fieldName = ['Filtered escape', 'Raw escape', 'Orbit glow', 'Peak speed'][field];
   const reason =
     field === 1
@@ -126,13 +124,14 @@ function showTrace(s, result, x, y, w, h) {
           </details>
           <details><summary>Inputs and integration</summary>
             <div class="traceInputs">
-              ${x !== ix || y !== iy ? 'Selected (' + pickedX + ', ' + pickedY + '). The renderer mirrors pixel ' + ix + ', ' + iy + '. Source coordinates follow.' : ''}
+              ${x !== ix || y !== iy ? 'Selected (' + picked.join(', ') + '). The renderer mirrors pixel ' + ix + ', ' + iy + '. Source coordinates follow.' : ''}
               <div>X ${wx}</div><div>Y ${wy}</div>
               <div>${s.projection ? 'Sine' : 'Linear'} · Density ${s.dens} · ${precisionNames[result.level]}</div>
-              <div>${[s.scale, s.wScale, s.vScale]
+              <div>${[wz, s.wScale, s.vScale]
                 .slice(0, dim - 2)
                 .map((v, i) => axes[i + 2] + ' ' + v)
                 .join(' · ')}</div>
+              ${dim >= 3 ? '<div>Slice normal (' + frame.normal.map(fmt).join(', ') + ')</div>' : ''}
               <div>${names[spec.launch]} starts at ${s.speed} per axis.</div>
               <div>Each pair adds opposite velocity changes using r = other position − own position.</div>
               <div>Δv = ${fmt(spec.strength)} × Σ r / (1 + |r|²)³ᐟ²</div>

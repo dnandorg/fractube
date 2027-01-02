@@ -24,7 +24,9 @@ function coordinate(center, offset = 0) {
 }
 function precisionFor(s) {
   if (s.precision) return s.precision;
-  const risk = (s.cameraZoom ?? s.zoom) * Math.max(1, Math.abs(s.panX), Math.abs(s.panY));
+  const risk =
+    (s.cameraZoom ?? s.zoom) *
+    Math.max(1, Math.abs(s.panX), Math.abs(s.panY), s.dimension === 2 ? 0 : Math.abs(s.scale ?? 0));
   return risk >= 1e9 ? 3 : risk >= 512 ? 2 : 1;
 }
 
@@ -79,7 +81,7 @@ const reflectedPairs = [
 const bodyPairs = [];
 for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) bodyPairs.push([3 * i, 3 * j]);
 
-function track(s, math, x, y, radius, pointOnly = false) {
+function track(s, math, x, y, radius, pointOnly = false, z = math.num(s.scale)) {
   const { num, real, mul, inverseRoot, sine, cosine } = math;
   const d = num(s.dens),
     zero = num(0),
@@ -93,7 +95,7 @@ function track(s, math, x, y, radius, pointOnly = false) {
   const dim = spec.dim;
   const reduced = classic && !s.speed;
   const rows = reduced ? spec.rows.slice(0, 1) : spec.rows;
-  const scales = [px, py, num(s.scale), num(s.wScale ?? 0), num(s.vScale ?? 0)];
+  const scales = [px, py, z, num(s.wScale ?? 0), num(s.vScale ?? 0)];
   const p = rows.flatMap((row) => row.map((q, k) => mul(mul(d, scales[k]), num(q))));
   const v = p.map((_, k) => (!reduced && Math.floor(k / dim) === spec.launch ? num(s.speed) : zero));
   const pairs = reduced ? reflectedPairs : classic ? bodyPairs : [];
@@ -108,9 +110,14 @@ function track(s, math, x, y, radius, pointOnly = false) {
   path.set([real(px), real(py), sx, sy]);
   const dp = new Float64Array(2 * p.length),
     dv = dp.slice();
+  const frame = sliceFrame(s);
+  const slopes = [sx, sy, 1];
   rows.forEach((r, i) => {
-    dp[i * dim] = radius * s.dens * sx * r[0];
-    dp[p.length + i * dim + 1] = radius * s.dens * sy * r[1];
+    for (let k = 0; k < Math.min(dim, 3); k++) {
+      const delta = radius * s.dens * slopes[k] * r[k];
+      dp[i * dim + k] = delta * frame.right[k];
+      dp[p.length + i * dim + k] = delta * frame.up[k];
+    }
   });
   let probe = radius > 0;
   for (let step = 0; step <= s.iter; step++) {
@@ -134,7 +141,7 @@ function track(s, math, x, y, radius, pointOnly = false) {
       for (const q of r) den += mul(q, q);
       const inv = inverseRoot(den);
       let f = mul(inv, mul(inv, inv));
-      if (!classic) f = mul(f, strength);
+      if (spec.strength !== 1) f = mul(f, strength);
       for (let k = 0; k < dim; k++) {
         const impulse = mul(r[k], f);
         v[i + k] += impulse;
@@ -183,9 +190,7 @@ function orbitAtlas(s, w, h, level) {
   const digits = level === 3 ? Math.max(36, Math.ceil(Math.log10(s.zoom)) + 28) : 0;
   const math = digits ? decimalMath(digits) : binary64;
   const { num } = math;
-  const angle = (s.angle * Math.PI) / 180,
-    cos = Math.cos(angle),
-    sin = Math.sin(angle);
+  const frame = sliceFrame(s);
   const pixel = 2 / (h * s.zoom);
   // A 4×4 lookup table maps each invocation to a quadtree leaf. Keep
   // interactive previews cheap, then subdivide for the final pass.
@@ -196,10 +201,12 @@ function orbitAtlas(s, w, h, level) {
   function visit(x, y, span, depth) {
     const cx = ((x + span / 2) / 4 - 0.5) * w,
       cy = (0.5 - (y + span / 2) / 4) * h;
-    const px = num(s.panX) + num(pixel * (cx * cos - cy * sin));
-    const py = num(s.panY) + num(pixel * (cx * sin + cy * cos));
+    const offset = sliceOffset(frame, cx, cy, pixel);
+    const px = num(s.panX) + num(offset[0]),
+      py = num(s.panY) + num(offset[1]),
+      pz = num(s.scale) + num(offset[2]);
     const radius = depth < maxDepth ? (Math.hypot(w, h) * pixel * span) / 8 : 0;
-    const { path, split } = track(s, math, px, py, radius);
+    const { path, split } = track(s, math, px, py, radius, false, pz);
     if (split) {
       for (let i = 0; i < 4; i++)
         visit(x + ((i % 2) * span) / 2, y + ((i >> 1) * span) / 2, span / 2, depth + 1);
