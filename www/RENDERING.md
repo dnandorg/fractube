@@ -3,7 +3,7 @@
 Open `index.html` in a WebGPU browser with hardware acceleration, or run
 `python3 -m http.server 8000 --bind 127.0.0.1` in this directory and visit
 [localhost](http://127.0.0.1:8000). There is no build or network dependency.
-Keep the JS, CSS, SVG and previews next to the HTML. A local file link only works
+Keep the JS, CSS, SVG, vendor and previews alongside the HTML. A local file link only works
 where the same file path exists. To share across devices, serve this directory
 over HTTPS. Saved presets use browser-local storage.
 
@@ -30,6 +30,41 @@ Drag to pan. Pinch, scroll or double-click to zoom. R resets the camera to
 the origin at 1× and F toggles focus mode. Space starts or stops auto zoom.
 The curved arrows in the sidebar restore a section of the selected preset.
 Number boxes allow finer steps and wider limits than some sliders.
+
+## Render a video
+
+Select the camera icon beside Play or choose **Export → Render video**.
+The dialog uses a copy of the current view, including the full-precision
+center, projection, palette, initial speed, iteration budget and precision
+mode. Closing it restores the still view. The camera stays pointed at the
+same center, so pan to the pocket you want first.
+
+- **Zoom** changes magnification geometrically. For a deep dive, load
+  **Ember Veil**, enter `1e18` and `1e20`, and choose 10 seconds at 30 fps.
+  **Constant speed** covers the same number of doublings each second.
+- **Z slice** varies the initial Z scale linearly before easing. The four
+  outer bodies start at heights ±density × Z. Every slice is a new run of
+  the simulation. Try **Astral Bloom** from 0.448 to 0.368 with **Loop**.
+  With zero initial speed, reversing the sign of Z reflects the system and
+  gives the same scalar field. A nonzero initial speed breaks this symmetry.
+- Drag the timeline to inspect a frame or press Play for a one-sample
+  preview. The preview can skip frames to keep time. Pick the **View**
+  size when available to match your viewport aspect, or use landscape,
+  portrait or square. If the scene flickers, shorten the path, increase
+  the duration or try filtered escape with more spatial samples.
+
+**Render MP4** computes all samples for every frame, then downloads a silent
+H.264 file. **Cancel** discards unfinished work. For N frames the one-way
+paths use i/(N−1) to include both endpoints. Loop uses (1−cos(2πi/N))/2
+to ease through the turn and wrap without duplicating frame zero. Timestamps
+come from the frame index and requested frame rate, independent of GPU time.
+
+Encoding runs locally with WebCodecs and the bundled MIT-licensed
+`mp4-muxer` 5.2.2. Try desktop Chrome with hardware acceleration if H.264
+encoding is unavailable. Clips are limited to 60 seconds and assembled
+in memory. Long, high-rate renders can use several hundred MB. Start at
+640 × 360 and one sample to check expensive views before rendering at 1080p.
+Keep the tab open until the download starts.
 
 ## Deep zoom
 
@@ -192,7 +227,8 @@ Open [tests/check.html](tests/check.html) in a WebGPU browser. The independent
 CPU reference computes all 20 directed forces in double precision and estimates
 the tangent columns by centered finite differences. It compares 35 × 29 GPU
 samples for both projections, raw and filtered escape, and two center speeds
-over 14 steps. It also checks odd-sized reflection, deterministic restart and
+over 14 steps. It also checks zoom interpolation, signed Z paths, seamless loop timing,
+odd-sized reflection, deterministic restart and
 a density perturbation of 10⁻⁷ on the original 64-step geometry.
 
 On the tested Apple M1 Max in Chrome, all eight mean absolute errors were below

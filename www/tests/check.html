@@ -6,6 +6,7 @@
 <script src="../orbits.js"></script>
 <script src="../kernel.js"></script>
 <script src="../gpu.js"></script>
+<script src="../video.js"></script>
 <script>
   'use strict';
   // An independent, deliberately slow five-body reference. Use 20 directed
@@ -241,9 +242,31 @@
       'small camera offsets survive and reverse',
     );
   }
+  function checkMotion() {
+    const base = Object.freeze({ ...config, panX: '3.141592653589793238462643383279502884197169' });
+    const path = { mode: 'zoom', from: 1e18, to: 1e20, motion: 'linear', count: 25 };
+    const middle = movieScene(base, path, 12);
+    check(
+      middle.zoom === 1e19 && middle.panX === base.panX && movieScene(base, path, 24).zoom === path.to,
+      'log zoom preserves the exact center and includes the destination',
+    );
+    const sweep = { mode: 'scale', from: 0.5, to: -0.25, motion: 'smooth', count: 25 };
+    const slice = (i) => movieScene(base, sweep, i).scale;
+    check(slice(0) === 0.5 && slice(12) === 0.125 && slice(24) === -0.25, 'signed Z sweep');
+    sweep.count = 24;
+    sweep.motion = 'loop';
+    check(
+      slice(0) === 0.5 &&
+        slice(12) === -0.25 &&
+        slice(23) !== slice(0) &&
+        Math.abs(slice(23) - slice(1)) < 1e-14,
+      'loop turns once and wraps without a repeated endpoint',
+    );
+  }
   async function main() {
     await gpu.init(canvas, fail);
     report.textContent = 'Reference vs GPU, mean error in 8-bit levels';
+    checkMotion();
     const w = 35,
       h = 29;
     for (const speed of [0, 0.027])

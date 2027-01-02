@@ -10,6 +10,8 @@
     <script defer src="orbits.js"></script>
     <script defer src="kernel.js"></script>
     <script defer src="gpu.js"></script>
+    <script defer src="vendor/mp4-muxer.js"></script>
+    <script defer src="video.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -38,7 +40,13 @@
       <button id="share" aria-label="Share" title="Copy view link">
         <i data-icon="link"></i><span>Share</span>
       </button>
-      <button id="export" class="primary" aria-label="Export PNG" title="Export PNG" disabled>
+      <button
+        id="export"
+        class="primary"
+        aria-label="Export PNG or video"
+        title="Export PNG or video"
+        disabled
+      >
         <i data-icon="download"></i><span>Export</span>
       </button>
     </header>
@@ -70,6 +78,13 @@
           <button id="in" data-icon="plus" aria-label="Zoom in" title="Zoom in (+)"></button>
           <i class="divider"></i>
           <button id="home" data-icon="target" aria-label="Reset camera" title="Reset camera (R)"></button>
+          <button
+            id="movie"
+            data-icon="movie"
+            title="Render video"
+            aria-label="Render video"
+            disabled
+          ></button>
           <button id="play" data-icon="play" aria-label="Animate zoom" title="Animate zoom (Space)"></button>
           <i class="divider"></i>
           <button

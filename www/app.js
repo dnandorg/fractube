@@ -16,6 +16,8 @@ const icons = {
   minus: 'M5 12h14',
   target:
     'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v4m0 12v4M2 12h4m12 0h4m-12 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  movie: 'M3 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM16 10l6-4v12l-6-4z',
+  swap: 'M3 8h18l-4-4M21 16H3l4 4',
   play: 'M6 4q0-1.5 1.5-.7l13 8q1 .7 0 1.4l-13 8Q6 21.5 6 20z',
   pause: 'M7 4h3v16H7zm7 0h3v16h-3z',
   expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5',
@@ -453,13 +455,14 @@ let ready = false,
 let previewing = false,
   playing = false,
   previousTime = 0,
+  videoOpen = false,
   exporting = false;
 function fail(error) {
   ready = false;
   stop();
   $('led').classList.remove('ready');
   $('status').textContent = 'Unavailable';
-  $('export').disabled = true;
+  $('movie').disabled = $('export').disabled = true;
   $('error').hidden = false;
   $('error').textContent = error.message;
   console.error(error);
@@ -473,7 +476,7 @@ function invalidate(preview = false) {
   schedule();
 }
 function schedule() {
-  if (ready && !busy && !frameId && !exporting) frameId = requestAnimationFrame(frame);
+  if (ready && !busy && !frameId && !exporting && !videoOpen) frameId = requestAnimationFrame(frame);
 }
 function dimensions(preview = false) {
   const x = canvas.clientWidth || 1,
@@ -490,16 +493,23 @@ function dimensions(preview = false) {
   const scale = Math.min(devicePixelRatio * state.res, Math.sqrt(target / (x * y)), 8192 / Math.max(x, y));
   return [Math.max(1, Math.floor(x * scale)), Math.max(1, Math.floor(y * scale))];
 }
-function submit(w, h, i, preview = false) {
+function submit(w, h, i, preview = false, scene = state, target = gpu.context) {
   // Fit the short axis. A locked footprint keeps the same colors on a
   // high-DPI screen or PNG. Unlocked, use the actual target pixel width.
   const fit = Math.min(w / h, 1);
-  const reference = state.locked ? 720 / fit : h;
-  return gpu.draw({ ...state, cameraZoom: state.zoom, zoom: state.zoom * fit, preview }, w, h, i, reference);
+  const reference = scene.locked ? 720 / fit : h;
+  return gpu.draw(
+    { ...scene, cameraZoom: scene.zoom, zoom: scene.zoom * fit, preview },
+    w,
+    h,
+    i,
+    reference,
+    target,
+  );
 }
 async function frame(now) {
   frameId = 0;
-  if (!ready || exporting) return;
+  if (!ready || exporting || videoOpen) return;
   if (playing) {
     const dt = Math.min(0.08, (now - previousTime) / 1000);
     previousTime = now;
@@ -868,16 +878,18 @@ $('help').onclick = () =>
   <p><strong>Each sample starts a five-body simulation.</strong> Four vertices pull toward one another and a fifth body in the center. Density scales the initial positions. Z scale sets their depth. Initial speed launches the center body along the space diagonal.</p>
   <p><strong>Inspect the noise.</strong> In Rendering, choose Compare and drag the divider. The raw field counts steps until any speed exceeds the threshold. The filter fades later steps as neighboring trajectories diverge. More samples average additional points inside each pixel. Unlock the footprint to reveal finer detail in large exports.</p>
   <p><strong>Deep zoom.</strong> Try Blue Rift at 1e8× or Ember Veil at 1e18×. Click the zoom number or press G to enter coordinates. Shift-click a point to check its raw escape count at 56 and 72 decimal places. Automatic precision follows the scale. Increase iterations if the image goes flat. An area with a uniform escape time can contain no more visible boundaries.</p>
+  <p><strong>Video.</strong> Use the camera beside Play to render a zoom or sweep through initial Z values. Scrub or preview the path before rendering. Loop travels out and back.</p>
   <p><strong>Navigate.</strong> Drag to pan. Scroll, pinch or double-click to zoom. Type into a number box for fine control beyond a slider’s range. The bookmark saves a preset in this browser.</p>
   <p><strong>R</strong> reset camera &nbsp; · &nbsp; <strong>F</strong> focus &nbsp; · &nbsp; <strong>Space</strong> play zoom<br><strong>+ / −</strong> zoom &nbsp; · &nbsp; <strong>⌘ / Ctrl Z</strong> undo &nbsp; · &nbsp; <strong>Shift</strong> to redo</p>
   <p>Fractube © 2025 · WebGPU</p>`,
   );
+$('movie').onclick = openMovie;
 $('export').onclick = () => {
   stop();
   const [w, h] = dimensions();
   openDialog(
-    'Export PNG',
-    `<p>Canvas only · ${state.samples} samples per pixel</p><label>Image size<select id="output"></select></label><div class="actions"><button id="download" class="primary">${svg('download')}Download PNG</button></div>`,
+    'Export',
+    `<p>Canvas only · ${state.samples} samples per pixel</p><label>Image size<select id="output"></select></label><div class="actions"><button id="exportMovie">${svg('movie')}Render video</button><button id="download" class="primary">${svg('download')}Download PNG</button></div>`,
   );
   const sizes = [[w, h]];
   for (const edge of [1920, 2560, 3840]) {
@@ -890,6 +902,7 @@ $('export').onclick = () => {
     'output',
     sizes.map(([x, y], i) => [i, x + ' × ' + y + (i === 0 ? ' · Current' : '')]),
   );
+  $('exportMovie').onclick = openMovie;
   $('download').onclick = () => exportPNG(...sizes[+$('output').value]);
 };
 async function exportPNG(w, h) {
@@ -932,7 +945,7 @@ gpu
   .init(canvas, fail)
   .then(() => {
     ready = true;
-    $('export').disabled = false;
+    $('movie').disabled = $('export').disabled = false;
     invalidate();
   })
   .catch(fail);

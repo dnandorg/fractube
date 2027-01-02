@@ -761,3 +761,165 @@ nav button[aria-pressed='true']:hover {
 dialog:has(#cameraForm) {
   width: min(540px, 92vw);
 }
+
+dialog:has(#movieForm) {
+  width: min(814px, 95vw);
+  max-height: 94dvh;
+}
+#movieForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 276px;
+  gap: 18px 24px;
+}
+.movieScreen {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  background: #07070d;
+  border-radius: 9px;
+  overflow: hidden;
+  contain: size;
+}
+#movieCanvas {
+  object-fit: contain;
+  cursor: default;
+  min-height: 0;
+  min-width: 0;
+}
+.movieTimeline,
+.movieInfo,
+.movieFooter,
+.movieEndpoints,
+.moviePair,
+.motionTabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.movieTimeline {
+  margin-top: 7px;
+}
+.movieTimeline button {
+  padding: 0;
+  background: var(--control);
+}
+.movieTimeline input {
+  margin: 0;
+  min-width: 40px;
+}
+.movieTimeline output,
+.movieInfo {
+  font:
+    12px ui-monospace,
+    Menlo,
+    monospace;
+  white-space: nowrap;
+}
+.movieInfo {
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--dim);
+}
+#movieValue {
+  color: var(--accent);
+}
+#movieFields {
+  padding: 0;
+  margin: 0;
+  border: none;
+  min-width: 0;
+  display: grid;
+  gap: 11px;
+}
+.motionTabs {
+  padding: 3px;
+  border-radius: 9px;
+  background: #0e0e14;
+  gap: 3px;
+}
+.motionTabs button {
+  flex: 1;
+  color: var(--dim);
+  height: 31px;
+}
+#movieFields .motionTabs [aria-pressed='true'] {
+  background: #302940;
+  color: #d6c9ff;
+}
+.movieEndpoints {
+  align-items: flex-end;
+  gap: 3px;
+}
+#movieFields label {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+#movieFields input,
+#movieFields select {
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#movieFields input:invalid {
+  border-color: #ef967f;
+}
+#reverse {
+  padding: 0;
+  color: var(--accent);
+}
+.movieFooter {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 12px;
+}
+.movieFooter button {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+#saveMovie {
+  color: var(--accent);
+  white-space: nowrap;
+}
+#cancelMovie {
+  border-color: #42424b;
+  color: var(--text);
+}
+@media (max-width: 730px) {
+  dialog:has(#movieForm) {
+    width: min(420px, 95vw);
+    padding: 14px;
+  }
+  #movieForm {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  #movieFields {
+    gap: 8px;
+  }
+  #exportMovie,
+  #download {
+    padding: 0 7px;
+    gap: 4px;
+  }
+}
+@media (max-width: 360px) {
+  #toolbar {
+    gap: 0;
+  }
+  #toolbar .divider {
+    margin: 0 2px;
+  }
+  #exportMovie svg,
+  #download svg {
+    display: none;
+  }
+}

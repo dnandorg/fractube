@@ -10,6 +10,12 @@ Open `www/index.html` in a browser with WebGPU and hardware acceleration. No bui
 
 Start with **Original** in the preset menu. In **Rendering**, select **Compare · Raw / filtered** and drag the divider. Scroll to zoom, drag to pan, press F to focus, and press R to reset the camera.
 
+## Video
+
+Choose **Export → Render video** or the camera icon beside Play. Preview a zoom around the current center or sweep the initial Z scale. Set the endpoints, timing and frame size, then render a silent H.264 MP4 locally. Each output frame gets its own WebGPU render, even when the simulation runs slower than playback. Use a WebGPU browser with a WebCodecs H.264 encoder.
+
+Try **Astral Bloom** with **Z slice**, 0.448 → 0.368, **Loop** and 10 seconds. See [video controls and rendering details](www/RENDERING.md#render-a-video).
+
 ## Deep zoom
 
 [Blue Rift · 10⁸×](https://dnandorg.github.io/fractube/?scene=Blue+Rift) · [Ember Veil · 10¹⁸×](https://dnandorg.github.io/fractube/?scene=Ember+Veil)

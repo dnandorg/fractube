@@ -37,18 +37,23 @@ class FractubeGPU {
       size: 384 * 1024,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    this.canvas = canvas;
-    this.context = canvas.getContext('webgpu');
-    this.context.configure({ device, format, alphaMode: 'opaque' });
+    this.format = format;
+    this.context = this.surface(canvas);
   }
 
-  resize(w, h, mirror) {
+  surface(canvas) {
+    const context = canvas.getContext('webgpu');
+    context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
+    return context;
+  }
+
+  resize(w, h, mirror, canvas) {
     const device = this.device;
     const stride = mirror ? 2 : 1;
     const bytes = Math.ceil(w / stride) * Math.ceil(h / stride) * 16;
-    if (w !== this.canvas.width || h !== this.canvas.height) {
-      this.canvas.width = w;
-      this.canvas.height = h;
+    if (w !== canvas.width || h !== canvas.height) {
+      canvas.width = w;
+      canvas.height = h;
     }
     if (this.film?.size === bytes) return;
     this.film?.destroy();
@@ -66,7 +71,7 @@ class FractubeGPU {
     this.read = bind(this.present, 2);
   }
 
-  async draw(s, w, h, sample, referenceHeight) {
+  async draw(s, w, h, sample, referenceHeight, target = this.context) {
     this.level = precisionFor(s);
     const deep = this.level > 1;
     const pipeline = deep
@@ -102,7 +107,7 @@ class FractubeGPU {
       }
     }
     const mirror = !deep && s.field !== 4 && !s.speed && !s.panX && !s.panY && s.angle % 45 === 0;
-    this.resize(w, h, mirror);
+    this.resize(w, h, mirror, target.canvas);
     const angle = (s.angle * Math.PI) / 180;
     const data = new Float32Array(60);
     const ints = new Uint32Array(data.buffer);
@@ -129,7 +134,7 @@ class FractubeGPU {
     const display = commands.beginRenderPass({
       colorAttachments: [
         {
-          view: this.context.getCurrentTexture().createView(),
+          view: target.getCurrentTexture().createView(),
           loadOp: 'clear',
           storeOp: 'store',
         },
