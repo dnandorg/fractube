@@ -9,6 +9,7 @@ function movieScene(base, path, frame) {
     motion === 'loop' ? (1 - Math.cos(2 * Math.PI * t)) / 2 : motion === 'smooth' ? t * t * (3 - 2 * t) : t;
   const value =
     u === 0 ? from : u === 1 ? to : mode === 'zoom' ? from * (to / from) ** u : from + (to - from) * u;
+  if (mode === 'slide') return { ...base, ...alongNormal(base, value), slide: value };
   return { ...base, [mode]: value };
 }
 
@@ -127,6 +128,8 @@ function openMovie() {
         <button type="button" id="pathZ">Z slice</button>
         <button type="button" id="pathW">W</button>
         <button type="button" id="pathV">V</button>
+        <button type="button" id="pathSlide">Slide</button>
+        <button type="button" id="pathYaw">Yaw</button>
       </div>
       <div class="movieEndpoints">
         <label>From<input type="number" step="any" required id="movieFrom"></label>
@@ -189,19 +192,21 @@ function openMovie() {
     [1, 4, 8, 16, 32, 64, 128].map((n) => [n, n + '×']),
   );
   $('movieSamples').value = base.samples >= 4 ? '4' : '1';
-  const modes = ['zoom', 'scale', 'wScale', 'vScale'];
-  const tabs = ['pathZoom', 'pathZ', 'pathW', 'pathV'];
-  const labels = ['Zoom', 'Z', 'W', 'V'];
+  const modes = ['zoom', 'scale', 'wScale', 'vScale', 'slide', 'yaw'];
+  const tabs = ['pathZoom', 'pathZ', 'pathW', 'pathV', 'pathSlide', 'pathYaw'];
+  const labels = ['Zoom', 'Z', 'W', 'V', 'Slide', 'Yaw'];
   const paths = {
+    slide: [0, Number((0.25 / base.zoom).toPrecision(6))],
+    yaw: [base.yaw, base.yaw + 80],
     zoom: [base.zoom, base.zoom * (base.zoomDirection || base.zoom > MAX_ZOOM / 4 ? 0.25 : 4)],
   };
   tabs.forEach((id, i) => {
     const button = $(id),
       key = modes[i];
-    button.hidden = base.dimension < i + 2;
+    button.hidden = base.dimension < [2, 3, 4, 5, 3, 3][i];
     button.onclick = () => setMode(key);
-    if (i === 0) return;
-    const start = base[key];
+    if (paths[key]) return;
+    const start = Number(base[key]);
     const delta = (Math.sign(start) || 1) * (Math.abs(start) >= 0.08 ? -0.08 : 0.08);
     paths[key] = [start, +(start + delta).toPrecision(12)];
     button.title = labels[i] + ' slice';
@@ -243,7 +248,7 @@ function openMovie() {
     $('movieValue').textContent =
       mode === 'zoom'
         ? Number(scene.zoom.toPrecision(6)) + '×'
-        : labels[modes.indexOf(mode)] + '  ' + Number(scene[mode].toPrecision(7));
+        : labels[modes.indexOf(mode)] + '  ' + Number(Number(scene[mode]).toPrecision(7));
   }
   function schedulePreview() {
     if (!request && !exporting && dialog.open && form.isConnected) request = requestAnimationFrame(preview);
@@ -298,9 +303,15 @@ function openMovie() {
       ? 'Check the path endpoints and duration.'
       : mode === 'zoom'
         ? 'Zoom follows the current center. Preview uses one sample.'
-        : 'Each frame changes the initial ' +
-          labels[modes.indexOf(mode)] +
-          ' scale and reruns the simulation.';
+        : mode === 'slide'
+          ? 'Signed distance along the plane normal, in world units.'
+          : mode === 'yaw'
+            ? 'Rotate the slice around its center. Enter yaw angles in degrees.'
+            : mode === 'scale'
+              ? 'Move the center along world Z, keeping the plane orientation fixed.'
+              : 'Each frame changes the initial ' +
+                labels[modes.indexOf(mode)] +
+                ' scale and reruns the simulation.';
     if (valid) schedulePreview();
   }
   function setMode(next) {
@@ -308,9 +319,10 @@ function openMovie() {
     if (mode) paths[mode] = [from.value, to.value];
     mode = next;
     tabs.forEach((id, i) => $(id).setAttribute('aria-pressed', mode === modes[i]));
+    const limit = mode === 'yaw' ? 360 : mode === 'slide' || mode === 'scale' ? 10000 : 2;
     for (const input of [from, to]) {
-      input.min = mode === 'zoom' ? 0.01 : -2;
-      input.max = mode === 'zoom' ? MAX_ZOOM : 2;
+      input.min = mode === 'zoom' ? 0.01 : -limit;
+      input.max = mode === 'zoom' ? MAX_ZOOM : limit;
     }
     [from.value, to.value] = paths[mode];
     seek.value = 0;

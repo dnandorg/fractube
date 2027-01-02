@@ -14,6 +14,7 @@
     <script defer src="vendor/mp4-muxer.js"></script>
     <script defer src="video.js"></script>
     <script defer src="inspector.js"></script>
+    <script defer src="slice.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -100,6 +101,7 @@
       <aside>
         <nav>
           <button id="design" aria-pressed="true"><i data-icon="sliders"></i>Parameters</button>
+          <button id="slice" aria-pressed="false" title="Move and rotate the sampling plane">Slice</button>
           <button id="render" aria-pressed="false"><i data-icon="layers"></i>Rendering</button>
         </nav>
         <div class="scroll" id="parameters">
@@ -120,12 +122,16 @@
               <i data-icon="target"></i>Inspect pixel <kbd>K</kbd>
             </button>
             <div data-controls="iter scale wScale vScale dens speed"></div>
-            <label
-              id="normalizeRow"
-              class="check"
-              title="Scale every pair force by 5 divided by the number of bodies"
-              >Scale force by 5/N<input type="checkbox" id="normalizeForce"
-            /></label>
+            <div id="forceBox">
+              <div data-controls="force"></div>
+              <label class="check" title="Divide the force multiplier by the number of bodies"
+                >Divide by body count<input id="normalizeForce" type="checkbox"
+              /></label>
+              <div class="row">
+                <output id="forceReadout"></output
+                ><button id="unitForce" title="Set each pair’s strength to one">Unit force</button>
+              </div>
+            </div>
             <p id="warning" hidden></p>
           </section>
           <section>
@@ -142,6 +148,54 @@
             </button>
             <div data-controls="cf ph contract brightness sat"></div>
             <label class="check">Grayscale<input type="checkbox" id="grayscale" /></label>
+          </section>
+        </div>
+        <div class="scroll" id="planePanel" hidden>
+          <section>
+            <h2>
+              <i data-icon="layers"></i>Slice plane<button
+                data-icon="reset"
+                id="flat"
+                title="Return to the XY plane at the current center"
+                aria-label="Reset orientation"
+              ></button>
+            </h2>
+            <div id="spaceControls">
+              <svg
+                id="planeMap"
+                viewBox="0 0 270 172"
+                role="img"
+                aria-label="Slice orientation. Drag to tilt the plane."
+              ></svg>
+              <div class="planeViews">
+                <button id="xy" title="Look along Z">XY</button>
+                <button id="xz" title="Look along negative Y">XZ</button>
+                <button id="yz" title="Look along X">YZ</button>
+              </div>
+              <p class="sliceHint">Drag the diagram or Alt-drag the fractal to tilt around its center.</p>
+              <div data-controls="yaw pitch"></div>
+            </div>
+            <p id="flatHint" class="sliceHint" hidden>Choose 3D or higher in Parameters to tilt the plane.</p>
+            <div data-controls="angle"></div>
+          </section>
+          <section>
+            <h2><i data-icon="target"></i>Position</h2>
+            <div id="slideControls">
+              <div class="row">
+                <label for="travel">Slide along normal</label><output id="travelValue">0</output>
+              </div>
+              <div class="slideTrack">
+                <button id="backward" aria-label="Move backward">−</button>
+                <input type="range" id="travel" min="-1" max="1" value="0" step="0.001" />
+                <button id="forwardPlane" aria-label="Move forward">+</button>
+              </div>
+              <p class="sliceHint">
+                Drag to travel up to one view radius. Release to reset the slider. Alt-scroll for fine
+                movement.
+              </p>
+            </div>
+            <div id="planeCenter"></div>
+            <button id="editCenter" class="choice">Edit center and zoom <kbd>G</kbd></button>
           </section>
         </div>
         <div class="scroll" id="settings" hidden>
@@ -199,7 +253,7 @@
                 <option>Sine</option>
               </select></label
             >
-            <div data-controls="angle zoomSpeed"></div>
+            <div data-controls="zoomSpeed"></div>
             <label class="check">Zoom out on play<input id="zoomDirection" type="checkbox" /></label>
             <label class="check">Zoom around center<input id="centerZoom" type="checkbox" /></label>
             <div id="coords"></div>

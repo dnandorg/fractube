@@ -54,6 +54,9 @@ const defaults = {
   wScale: 0.19,
   vScale: 0.105,
   normalizeForce: true,
+  force: 5,
+  pitch: 0,
+  yaw: 0,
   iter: 64,
   scale: 0.448,
   dens: 0.075,
@@ -181,12 +184,50 @@ const presets = [
     filter: 1,
     samples: 8,
   },
+  {
+    name: 'Prism',
+    shape: 'triangle',
+    core: true,
+    palette: 'Ember',
+    scale: 0.54,
+    dens: 0.069,
+    angle: 0,
+    pitch: 33,
+    yaw: 55,
+    speed: 0.01,
+    ph: 4.42,
+    cf: 0.375,
+    filter: 1.4,
+    contract: 1.2,
+    zoom: 1.45,
+    samples: 4,
+  },
+  {
+    name: 'Pentagonal Tide',
+    shape: 'pentagon',
+    core: true,
+    palette: 'Lagoon',
+    scale: 0.08,
+    angle: 0,
+    dens: 0.079,
+    cf: 0.375,
+    ph: 4.15,
+    filter: 1.05,
+    contract: 1.25,
+    zoom: 1.55,
+    pitch: 24,
+    yaw: 31,
+    samples: 4,
+  },
 ].map((s) => ({ ...defaults, ...s }));
 
 // [caption, slider min, slider max, step, displayed decimals, optional typed limits]
 const controls = {
   iter: ['Iterations', 4, 256, 1, 0, 1, 512],
-  scale: ['Z scale', -1, 1, 0.00001, 5, -2, 2],
+  scale: ['Center Z', -1, 1, 0.00001, 5, -10000, 10000],
+  force: ['Force multiplier', 0, 12, 0.001, 4, -100, 100],
+  pitch: ['Pitch (°)', -180, 180, 0.1, 2],
+  yaw: ['Yaw (°)', -180, 180, 0.1, 2],
   wScale: ['W scale', -1, 1, 0.00001, 5, -2, 2],
   vScale: ['V scale', -1, 1, 0.00001, 5, -2, 2],
   dens: ['Density', 0, 0.2, 0.00001, 5, -Math.PI, Math.PI],
@@ -198,7 +239,7 @@ const controls = {
   sat: ['Saturation', 0, 1, 0.01, 2],
   escape: ['Escape speed', 0.2, 2, 0.001, 3, 0.01, 10],
   filter: ['Footprint', 0, 3, 0.01, 2, 0, 10],
-  angle: ['Rotation (°)', -180, 180, 1, 0],
+  angle: ['Roll (°)', -180, 180, 0.1, 2],
   zoomSpeed: ['Zoom rate', 0.01, 1, 0.01, 2],
 };
 const groups = {
@@ -207,6 +248,7 @@ const groups = {
     'core',
     'dimension',
     'normalizeForce',
+    'force',
     'iter',
     'scale',
     'wScale',
@@ -215,7 +257,18 @@ const groups = {
     'speed',
   ],
   color: ['palette', 'cf', 'ph', 'contract', 'brightness', 'sat', 'grayscale'],
-  camera: ['angle', 'zoomSpeed', 'zoomDirection', 'centerZoom', 'projection', 'panX', 'panY', 'zoom'],
+  camera: [
+    'pitch',
+    'yaw',
+    'angle',
+    'zoomSpeed',
+    'zoomDirection',
+    'centerZoom',
+    'projection',
+    'panX',
+    'panY',
+    'zoom',
+  ],
   quality: ['precision', 'split', 'locked', 'filter', 'escape', 'field', 'samples', 'res'],
 };
 const fields = [
@@ -229,6 +282,7 @@ const extraLimits = {
   dimension: [2, 5],
   precision: [0, 3],
   zoom: [0.01, MAX_ZOOM],
+  scale: [-10000, 10000],
   panX: [-10000, 10000],
   panY: [-10000, 10000],
   projection: [0, 1],
@@ -242,7 +296,7 @@ function normalized(input) {
   for (const [k, v] of Object.entries(defaults)) {
     if (!Object.hasOwn(input, k)) continue;
     const raw = input[k];
-    if (k === 'panX' || k === 'panY') {
+    if (k === 'panX' || k === 'panY' || k === 'scale') {
       if (Number.isFinite(+raw)) clean[k] = coordinate(raw);
     } else if (k === 'shape') {
       if (Object.hasOwn(solids, raw)) clean.shape = raw;
@@ -260,16 +314,21 @@ function normalized(input) {
           : x;
     }
   }
+  if (!clean.normalizeForce && !Object.hasOwn(input, 'force')) clean.force = 1;
   return clean;
 }
 function readURL() {
   const q = Object.fromEntries(new URLSearchParams(location.search));
   const scene = presets.find((p) => p.name === q.scene);
-  if (scene) return normalized({ ...scene, ...q });
+  if (scene)
+    return normalized({ ...scene, ...q, force: q.force ?? (q.normalizeForce === '0' ? 1 : scene.force) });
   if (
     q.v === '2' ||
     q.shape ||
     q.dimension ||
+    q.force ||
+    q.pitch ||
+    q.yaw ||
     !Object.keys(q).some((k) => Object.hasOwn(defaults, k) || k === 'antialiasing')
   )
     return normalized(q);
@@ -328,7 +387,7 @@ function displayNumber(k) {
   const pct = (+row.value - row.min) / (row.max - row.min);
   row.style.setProperty('--at', 100 * pct + '%');
   const box = $(k + 'Value');
-  if (document.activeElement !== box) box.value = state[k].toFixed(precision);
+  if (document.activeElement !== box) box.value = Number(state[k]).toFixed(precision);
 }
 for (const group of all('[data-controls]')) {
   for (const k of group.dataset.controls.split(' ')) {
@@ -364,12 +423,19 @@ for (const group of all('[data-controls]')) {
 function options(k, values) {
   for (const [v, label] of values) $(k).add(new Option(label, v));
 }
-for (const [shape, vertices] of Object.entries(solids)) {
-  for (const core of [false, true]) {
-    const label = shape[0].toUpperCase() + shape.slice(1) + (core ? ' + core' : '');
-    options('system', [[shape + (core ? '+' : ''), label + ' · ' + (vertices.length + Number(core))]]);
+for (const planar of [true, false]) {
+  const group = document.createElement('optgroup');
+  group.label = planar ? 'Planar polygons' : 'Platonic solids';
+  for (const [shape, vertices] of Object.entries(solids)) {
+    if (Object.hasOwn(polygons, shape) !== planar) continue;
+    for (const core of [false, true]) {
+      const label = shape[0].toUpperCase() + shape.slice(1) + (core ? ' + core' : '');
+      group.append(new Option(label + ' · ' + (vertices.length + Number(core)), shape + (core ? '+' : '')));
+    }
   }
+  $('system').append(group);
 }
+$('unitForce').onclick = () => edit({ force: state.normalizeForce ? systemSpec(state).count : 1 });
 $('system').onchange = () => {
   const value = $('system').value;
   edit({ shape: value.replace('+', ''), core: value.endsWith('+') }, '', true);
@@ -419,14 +485,17 @@ for (const button of all('[data-reset]'))
     if (keys.includes('zoom')) stop();
     edit(Object.fromEntries(keys.map((k) => [k, preset[k]])));
   };
-function panel(render) {
-  $('design').setAttribute('aria-pressed', !render);
-  $('render').setAttribute('aria-pressed', render);
-  $('settings').hidden = !render;
-  $('parameters').hidden = render;
+for (const [tab, id] of [
+  ['design', 'parameters'],
+  ['slice', 'planePanel'],
+  ['render', 'settings'],
+]) {
+  $(tab).onclick = () => {
+    for (const button of all('nav button')) button.setAttribute('aria-pressed', button.id === tab);
+    for (const section of all('aside .scroll')) section.hidden = section.id !== id;
+    if (tab === 'slice') drawSlice();
+  };
 }
-$('design').onclick = () => panel(false);
-$('render').onclick = () => panel(true);
 $('mobile').onclick = () => document.body.classList.toggle('closed');
 $('undo').onclick = () => restore(back, forward);
 $('redo').onclick = () => restore(forward, back);
@@ -458,7 +527,15 @@ function cameraInfo() {
   $('zoom').textContent =
     (z >= 1e6 ? z.toExponential(2).replace('e+', 'e') : z.toFixed(z >= 100 ? 0 : 2)) + '×';
   const display = (x) => (z > 1e6 ? String(x) : Number(x).toFixed(8));
-  $('coords').textContent = 'X   ' + display(state.panX) + '\nY   ' + display(state.panY);
+  const coords =
+    'X   ' +
+    display(state.panX) +
+    '\nY   ' +
+    display(state.panY) +
+    (state.dimension > 2 ? '\nZ   ' + display(state.scale) : '');
+  $('coords').textContent = $('planeCenter').textContent = coords;
+  displayNumber('scale');
+  if (!$('planePanel').hidden) drawSlice();
   $('undo').disabled = !back.length;
   $('redo').disabled = !forward.length;
 }
@@ -467,7 +544,13 @@ function refresh(preview = false) {
   $('system').value = state.shape + (state.core ? '+' : '');
   $('dimension').value = state.dimension;
   $('normalizeForce').checked = state.normalizeForce;
-  $('normalizeRow').hidden = systemSpec(state).count === 5;
+  const spec = systemSpec(state);
+  $('forceReadout').textContent =
+    (state.normalizeForce ? state.force + ' ÷ ' + spec.count + ' = ' : '') +
+    Number(spec.strength.toPrecision(6)) +
+    '× per pair';
+  $('spaceControls').hidden = $('slideControls').hidden = state.dimension === 2;
+  $('flatHint').hidden = state.dimension !== 2;
   for (const [k, d] of [
     ['scale', 3],
     ['wScale', 4],
@@ -651,11 +734,7 @@ function screenPoint(x, y, zoom) {
   const b = canvas.getBoundingClientRect();
   const dx = x - b.x - b.width / 2,
     dy = b.y + b.height / 2 - y;
-  const a = (state.angle * Math.PI) / 180,
-    c = Math.cos(a),
-    s = Math.sin(a);
-  const unit = 2 / (Math.min(b.width, b.height) * zoom);
-  return [(dx * c - dy * s) * unit, (dx * s + dy * c) * unit];
+  return sliceOffset(sliceFrame(state), dx, dy, 2 / (Math.min(b.width, b.height) * zoom));
 }
 function move(factor, from, to = from) {
   stop();
@@ -663,8 +742,13 @@ function move(factor, from, to = from) {
   if (from && !(state.centerZoom && factor !== 1)) {
     const old = screenPoint(...from, state.zoom),
       next = screenPoint(...to, zoom);
-    state.panX = coordinate(state.panX, old[0] - next[0]);
-    state.panY = coordinate(state.panY, old[1] - next[1]);
+    Object.assign(
+      state,
+      translateCenter(
+        state,
+        old.map((v, k) => v - next[k]),
+      ),
+    );
   }
   state.zoom = zoom;
   cameraInfo();
@@ -676,13 +760,14 @@ function zoomBy(factor, anchor) {
 }
 $('out').onclick = () => zoomBy(0.8);
 $('in').onclick = () => zoomBy(1.25);
-$('jump').onclick = $('zoom').onclick = () => cameraDialog();
-function cameraDialog(x = state.panX, y = state.panY, inspect = false) {
+$('editCenter').onclick = $('jump').onclick = $('zoom').onclick = () => cameraDialog();
+function cameraDialog(x = state.panX, y = state.panY, inspect = false, z = state.scale) {
   openDialog(
     'Go to coordinates',
     `<form id="cameraForm">
     <label>Center X<input type="text" name="panX" required maxlength="80"></label>
     <label>Center Y<input type="text" name="panY" required maxlength="80"></label>
+    <label ${state.dimension === 2 ? 'hidden' : ''}>Center Z<input type="text" name="scale" required maxlength="80"></label>
     <label>Zoom<input type="text" name="zoom" required maxlength="32"></label>
     <p>Zoom accepts 0.01 to 1e26. Center coordinates retain up to 48 decimal places.</p>
     <button type="button" class="choice" id="probe">Check raw escape at this point</button>
@@ -693,6 +778,7 @@ function cameraDialog(x = state.panX, y = state.panY, inspect = false) {
   const form = $('cameraForm');
   form.elements.panX.value = x;
   form.elements.panY.value = y;
+  form.elements.scale.value = z;
   form.elements.zoom.value = state.zoom >= 1e6 ? state.zoom.toExponential() : state.zoom;
   form.oninput = () => {
     $('probeResult').textContent = '';
@@ -701,8 +787,8 @@ function cameraDialog(x = state.panX, y = state.panY, inspect = false) {
     if (!form.reportValidity()) return;
     const patch = readCamera();
     if (!patch) return;
-    const a = pointCount(state, patch.panX, patch.panY, 56),
-      b = pointCount(state, patch.panX, patch.panY, 72);
+    const a = pointCount({ ...state, scale: patch.scale }, patch.panX, patch.panY, 56),
+      b = pointCount({ ...state, scale: patch.scale }, patch.panX, patch.panY, 72);
     const fmt = (n) => (n === state.iter ? 'no escape in ' + n + ' steps' : 'escape count ' + n);
     $('probeResult').textContent =
       a === b
@@ -715,7 +801,7 @@ function cameraDialog(x = state.panX, y = state.panY, inspect = false) {
   };
   function readCamera() {
     const patch = {};
-    for (const k of ['panX', 'panY', 'zoom']) {
+    for (const k of ['panX', 'panY', 'scale', 'zoom']) {
       const box = form.elements[k],
         str = box.value.trim(),
         [lo, hi] = extraLimits[k];
@@ -746,6 +832,7 @@ $('focus').onclick = focusMode;
 canvas.onwheel = (e) => {
   e.preventDefault();
   const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 500 : 1);
+  if (e.altKey && state.dimension > 2) return slideBy((-delta * 0.00045) / state.zoom, 'depthWheel');
   zoomBy(Math.exp(clamp(-delta * (e.ctrlKey ? 0.009 : 0.002), -0.6, 0.6)), [e.clientX, e.clientY]);
 };
 canvas.ondblclick = (e) => zoomBy(2, [e.clientX, e.clientY]);
@@ -770,10 +857,11 @@ canvas.onpointerdown = (e) => {
     return;
   }
   if (e.shiftKey && !pointers.size) {
-    const [dx, dy] = screenPoint(e.clientX, e.clientY, state.zoom);
-    cameraDialog(coordinate(state.panX, dx), coordinate(state.panY, dy), true);
+    const point = translateCenter(state, screenPoint(e.clientX, e.clientY, state.zoom));
+    cameraDialog(point.panX, point.panY, true, point.scale);
     return;
   }
+  if (e.altKey && state.dimension > 2 && !pointers.size) return beginTilt(e);
   if (!pointers.size) moved = false;
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -810,6 +898,13 @@ document.onkeydown = (e) => {
       break;
     case 'f':
       focusMode();
+      break;
+    case 'pageup':
+    case 'pagedown':
+      if (state.dimension > 2) {
+        e.preventDefault();
+        slideBy(((e.key === 'PageUp' ? 1 : -1) * 0.025) / state.zoom, 'depthKey');
+      }
       break;
     case 'k':
       $('inspect').click();
@@ -967,11 +1062,12 @@ $('help').onclick = () =>
   openDialog(
     'Exploring Fractube',
     `
-  <p><strong>Each sample starts an N-body simulation.</strong> Choose a template and dimension. A pixel stretches the first two axes. Z, W and V set the remaining scales. Density multiplies all positions. Initial speed is the velocity per axis of the core or, without a core, body 1. Scaling the pair force by 5/N keeps the total pull comparable across body counts.</p>
+  <p><strong>Each sample starts an N-body simulation.</strong> Choose a planar polygon or a solid. The XYZ sample stretches the template axes. W and V set extra coordinates. Initial speed launches the core or body 1. The default force multiplier of 5 divided by the body count gives 1.25 per pair for a triangle with a core.</p>
+  <p><strong>Slice.</strong> Drag the orientation diagram or Alt-drag the fractal to tilt the plane. Pan in the plane and Alt-scroll to move perpendicular to it. Press G to edit its center. Use Linear projection to see the unwarped field.</p>
   <p><strong>Inspect a pixel.</strong> Press K and pick a point to see its center sample. Drag the trajectory to rotate it, switch projections, select a body or step through the kick and drift. The inspector stops where the chosen field stops accumulating.</p>
   <p><strong>Inspect the noise.</strong> In Rendering, choose Compare and drag the divider. The raw field counts steps until any speed exceeds the threshold. The filter fades later steps as neighboring trajectories diverge. More samples average additional points inside each pixel. Unlock the footprint to reveal finer detail in large exports.</p>
   <p><strong>Deep zoom.</strong> Try Blue Rift at 1e8× or Ember Veil at 1e18×. Click the zoom number or press G to enter coordinates. Shift-click a point to check its raw escape count at 56 and 72 decimal places. Automatic precision follows the scale. Increase iterations if the image goes flat. An area with a uniform escape time can contain no more visible boundaries.</p>
-  <p><strong>Video.</strong> Use the camera beside Play to render a zoom or sweep through initial Z values. Scrub or preview the path before rendering. Loop travels out and back.</p>
+  <p><strong>Video.</strong> Use the camera beside Play to render a zoom, slide a plane through the field or animate its yaw. Scrub or preview the path before rendering. Loop travels out and back.</p>
   <p><strong>Navigate.</strong> Drag to pan. Scroll, pinch or double-click to zoom. Type into a number box for fine control beyond a slider’s range. The bookmark saves a preset in this browser.</p>
   <p><strong>R</strong> reset camera &nbsp; · &nbsp; <strong>F</strong> focus &nbsp; · &nbsp; <strong>Space</strong> play zoom<br><strong>+ / −</strong> zoom &nbsp; · &nbsp; <strong>⌘ / Ctrl Z</strong> undo &nbsp; · &nbsp; <strong>Shift</strong> to redo</p>
   <p>Fractube © 2025 · WebGPU</p>`,
@@ -1037,6 +1133,7 @@ async function exportPNG(w, h) {
     invalidate();
   }
 }
+initSlice();
 refresh();
 gpu
   .init(canvas, fail)

@@ -59,7 +59,7 @@
           if (i !== j) {
             const r = pos[j].map((x, k) => x - pos[i][k]);
             const denom = (1 + r[0] ** 2 + r[1] ** 2 + r[2] ** 2) ** 1.5;
-            for (let k = 0; k < 3; k++) v[i][k] += r[k] / denom;
+            for (let k = 0; k < 3; k++) v[i][k] += (((s.force ?? 5) / 5) * r[k]) / denom;
           }
       for (let i = 0; i < 5; i++) for (let k = 0; k < 3; k++) pos[i][k] += v[i][k];
       return { pos, speed: Math.max(...v.map((a) => Math.hypot(...a))) };
@@ -71,13 +71,19 @@
   }
   function reference(x, y, s, lifetime = false) {
     const eps = (lifetime ? 1e-6 : 1e-7) / s.zoom;
-    const advance = orbit(x, y, s);
+    const start = (u, v) => {
+      if (!s.pitch && !s.yaw) return orbit(u, v, s);
+      const { right, up } = sliceFrame(s);
+      const [a, b, c] = [s.panX, s.panY, s.scale].map((q, i) => q + u * right[i] + v * up[i]);
+      return orbit(a, b, { ...s, scale: c });
+    };
+    const advance = start(x, y);
     const neighbors = [
       [eps, 0],
       [-eps, 0],
       [0, eps],
       [0, -eps],
-    ].map(([dx, dy]) => orbit(x + dx, y + dy, s));
+    ].map(([dx, dy]) => start(x + dx, y + dy));
     let age = 0,
       weight = 1;
     for (let i = 0; i < s.iter; i++) {
@@ -255,7 +261,7 @@
       py = (h - 1 - 2 * y) / h;
     let worst = 0,
       tested = 0;
-    const counts = { triangle: 3, tetrahedron: 4, cube: 8, octahedron: 6, dodecahedron: 20, icosahedron: 12 };
+    const counts = { ...polygons, tetrahedron: 4, cube: 8, octahedron: 6, dodecahedron: 20, icosahedron: 12 };
     for (const [shape, n] of Object.entries(counts))
       for (const core of [true, false]) {
         for (let dimension = 2; dimension <= 5; dimension++) {
@@ -272,6 +278,7 @@
             escape: 10,
             speed: 0.021,
             normalizeForce: core,
+            force: core ? 4.7 : 1,
             precision: 1,
           };
           const spec = systemSpec(s),
@@ -289,7 +296,7 @@
                 positions.forEach((q, j) => {
                   if (i === j) return;
                   const r = q.map((a, k) => a - p[k]);
-                  const f = (core ? 5 / count : 1) / Math.pow(1 + Math.hypot(...r) ** 2, 1.5);
+                  const f = (core ? 4.7 / count : 1) / Math.pow(1 + Math.hypot(...r) ** 2, 1.5);
                   r.forEach((a, k) => (velocities[i][k] += a * f));
                 });
               });
@@ -308,8 +315,8 @@
         }
       }
     check(
-      tested === 48 && worst < 0.0001,
-      '48 shape, core and dimension combinations · max state error ' + worst.toExponential(3),
+      tested === 184 && worst < 0.0001,
+      '184 shape, core and dimension combinations · max state error ' + worst.toExponential(3),
     );
     for (const field of [0, 1]) {
       const s = {
@@ -354,6 +361,125 @@
       'reflected source pixel, stationary core and signed copies',
     );
   }
+  async function checkSlices() {
+    const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+    const cross = ([x, y, z], [u, v, w]) => [y * w - z * v, z * u - x * w, x * v - y * u];
+    const delta = (a, b) => Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+    const s = {
+      ...config,
+      shape: 'pentagon',
+      core: true,
+      dimension: 3,
+      force: 6.42,
+      field: 1,
+      projection: 0,
+      pitch: 32,
+      yaw: 58,
+      angle: -29,
+      speed: 0.01,
+      iter: 4,
+      panX: 0.23,
+      panY: -0.41,
+    };
+    const { right, up, normal } = sliceFrame(s);
+    check(
+      Math.abs(dot(right, up)) +
+        Math.abs(dot(right, right) - 1) +
+        Math.abs(dot(up, up) - 1) +
+        delta(cross(right, up), normal) <
+        1e-14,
+      'Orthonormal slice basis',
+    );
+    check(
+      sliceFrame({ pitch: 90 }).up[2] === 1 &&
+        sliceFrame({ yaw: 90, angle: 90 }).up[2] === 1 &&
+        sliceFrame({ dimension: 2, pitch: 70 }).normal[2] === 1,
+      'Vertical planes and 2D lock',
+    );
+    let deviation = 0;
+    for (const [shape, n] of Object.entries(polygons)) {
+      const plane = systemSpec({ ...s, shape }).rows;
+      const rows = systemSpec({ ...s, shape, dimension: 5 }).rows;
+      const verts = solids[shape];
+      for (let i = 0; i < n; i++) {
+        const [x, y] = verts[i];
+        const coeff = verts.map(([a, b]) => (a * x + b * y) / n);
+        const reconstructed = rows[i].map((_, k) =>
+          dot(
+            coeff,
+            rows.map((r) => r[k]),
+          ),
+        );
+        deviation = Math.max(
+          deviation,
+          delta(reconstructed, rows[i]),
+          Math.abs(dot(plane[i], plane[i]) - 3),
+          Math.abs(dot(plane[i], plane[(i + 1) % n]) - 3 * Math.cos((2 * Math.PI) / n)),
+        );
+      }
+    }
+    check(deviation < 1e-12, 'Regular polygon templates remain coplanar through 5D');
+    const center = [s.panX, s.panY, s.scale].map((v, k) => v + (-4 * right[k] + 4 * up[k]) / 13);
+    const probe = async (scene, x, y) =>
+      decodeTrace(
+        (await gpu.draw(scene, 17, 13, 0, 720, gpu.context, { probe: [x, y] })).data,
+        systemSpec(scene),
+      );
+    for (const projection of [0, 1]) {
+      const flat = {
+        ...s,
+        projection,
+        panX: center[0],
+        panY: center[1],
+        scale: center[2],
+        pitch: 0,
+        yaw: 0,
+        angle: 0,
+        precision: 1,
+      };
+      const reference = await probe(flat, 8, 6);
+      for (const precision of [1, 2, 3]) {
+        const trace = await probe({ ...s, projection, precision }, 6, 4);
+        const values = (t) => t.flatMap((f) => f.bodies.flatMap((b) => [...b.p, ...b.v]));
+        check(
+          trace.length === 5 && delta(values(reference), values(trace)) < 1e-5,
+          'Same XYZ trajectory from two planes · projection ' + projection + ' precision ' + precision,
+        );
+      }
+    }
+    for (const speed of [0, 0.01]) {
+      const trace = await probe({ ...s, shape: 'tetrahedron', speed, force: 0 }, 6, 4);
+      check(
+        trace.length === 5 &&
+          delta(trace[0].bodies[0].p, trace[4].bodies[0].p) === 0 &&
+          Math.abs(trace[4].bodies[4].p[2] - 4 * speed) < 1e-7,
+        'Zero force preserves free motion · kick ' + speed,
+      );
+    }
+    for (const speed of [0, 0.013]) {
+      const test = { ...s, shape: 'tetrahedron', field: 0, projection: 1, speed, iter: 14, force: 5.25 };
+      const film = await lifetimes(test, 17, 13);
+      const expected = Array.from(film, (_, p) =>
+        reference((2 * (p % 17) - 16) / 13, (12 - 2 * Math.floor(p / 17)) / 13, test, true),
+      );
+      const error = difference(film, expected);
+      check(
+        error < 0.01,
+        'Tilted tangent vs finite differences · kick ' + speed + ' MAE ' + error.toFixed(5),
+      );
+    }
+    const slide = movieScene(
+      { ...s, yaw: 0, pitch: 0 },
+      { mode: 'slide', from: 0, to: 1e-26, motion: 'linear', count: 3 },
+      2,
+    );
+    check(
+      slide.panX === s.panX &&
+        slide.panY === s.panY &&
+        units(slide.scale, 48) - units(s.scale, 48) === 10n ** 22n,
+      'Slide preserves sub-double Z displacement',
+    );
+  }
   function checkMotion() {
     const base = Object.freeze({ ...config, panX: '3.141592653589793238462643383279502884197169' });
     const path = { mode: 'zoom', from: 1e18, to: 1e20, motion: 'linear', count: 25 };
@@ -379,6 +505,7 @@
     await gpu.init(canvas, fail);
     report.textContent = 'Reference vs GPU, mean error in 8-bit levels';
     checkMotion();
+    await checkSlices();
     await checkSystems();
     const w = 35,
       h = 29;

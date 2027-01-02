@@ -5,12 +5,13 @@ struct Settings {
   size: vec2u, sampleIndex: u32, steps: u32,
   center: vec2f, pixel: f32, footprint: f32,
   density: f32, height: f32, kick: f32, threshold: f32,
-  rotation: vec2f, projection: u32, field: u32,
+  tilted:u32, padding:u32, projection: u32, field: u32,
   frequency: f32, phase: f32, contrast: f32, gain: f32,
   saturation: f32, legacy: u32, mirror: u32, gray: u32,
   split: f32, probeX:u32, probeY:u32, count:u32,
   palette: array<vec4f, 8>,
   extra:vec4f, vertices:array<vec4f,42>,
+  right:vec4f, up:vec4f,
 }
 @group(0) @binding(0) var<uniform> u: Settings;
 @group(0) @binding(1) var<storage, read_write> film: array<vec4f>;
@@ -49,9 +50,11 @@ fn force(r: Jet, base: vec3f) -> Jet {
     let uv = u0*inv;
     kick -= base*(q*uv*uv*(u0*u0+uv+inv*inv)/(u0+inv));
   }
+  kick *= u.extra.z;
   if (rawOnly) { return Jet(kick,vec3f(0),vec3f(0)); }
   let k = a * (3.0*inv*inv);
-  return Jet(kick, (r[1] - k*dot(a,r[1]))*f, (r[2] - k*dot(a,r[2]))*f);
+  let g = f*u.extra.z;
+  return Jet(kick, (r[1] - k*dot(a,r[1]))*g, (r[2] - k*dot(a,r[2]))*g);
 }
 fn stretch(p: Jet, s: vec3f) -> Jet {
   return Jet(p[0]*s, p[1]*s, p[2]*s);
@@ -310,7 +313,6 @@ fn integrate(@builtin(global_invocation_id) invocation: vec3u) {
   // The R2 low-discrepancy sequence always starts at the pixel center.
   let jitter = fract(0.5 + f32(u.sampleIndex)*vec2f(0.754877666,0.569840296))-0.5;
   let delta = (vec2f(id.xy)+0.5+jitter - 0.5*vec2f(u.size))*vec2f(1,-1);
-  let r = u.rotation;
   var local = delta;
   var projection = vec4f(0);
   relative = deep;
@@ -321,8 +323,8 @@ fn integrate(@builtin(global_invocation_id) invocation: vec3u) {
     projection = atlas[u32(tile.z)];
     row = u32(tile.z)+1u;
   }
-  let offset = u.pixel*vec2f(dot(local,vec2f(r.x,-r.y)),dot(local,r.yx));
-  let pt = select(u.center+offset,offset,deep);
+  let offset = u.pixel*(local.x*u.right.xyz+local.y*u.up.xyz);
+  let pt = select(u.center+offset.xy,offset.xy,deep);
   var xy = pt;
   var slope = vec2f(1);
   if (u.projection == 1u) {
@@ -334,11 +336,17 @@ fn integrate(@builtin(global_invocation_id) invocation: vec3u) {
       slope = projection.zw*cos(pt) - projection.xy*sn;
     } else { xy = sin(pt); slope = cos(pt); }
   }
-  // Frobenius norm is invariant to a rotation of the two screen axes.
+  // The footprint lives in the slice plane, before the sine mapping.
   mode = u.field;
   if (mode == 4u) { mode = select(0u,1u,f32(id.x)+0.5 < u.split*f32(u.size.x)); }
   let dp = select(slope*u.footprint,vec2f(0),mode==1u);
-  let seed = Jet(vec3f(xy,select(u.height,0.,deep)),vec3f(dp.x,0,0),vec3f(0,dp.y,0))*u.density;
+  let point=vec3f(xy,select(u.height+offset.z,offset.z,deep));
+  // Keep the original axis-aligned tangent basis for horizontal slices.
+  var seed = Jet(point,vec3f(dp.x,0,0),vec3f(0,dp.y,0))*u.density;
+  if(u.tilted==1u){
+    let d=vec3f(dp,select(u.footprint,0.,mode==1u));
+    seed=Jet(point,d*u.right.xyz,d*u.up.xyz)*u.density;
+  }
   var t: Trace;
   if (expanded) { t = many(seed); } else if (u.kick == 0.0) { t = symmetric(seed); } else { t = general(seed); }
   if(recording){return;}

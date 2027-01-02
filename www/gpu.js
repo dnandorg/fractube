@@ -43,7 +43,7 @@ class FractubeGPU {
       }),
     ]);
     this.uniform = device.createBuffer({
-      size: 928,
+      size: 960,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     // Up to four 21-body paths with 12 floats per body at 513 steps.
@@ -124,6 +124,9 @@ class FractubeGPU {
         s.core,
         s.shape,
         s.normalizeForce,
+        s.force,
+        s.pitch,
+        s.yaw,
         s.speed,
         s.iter,
         s.angle,
@@ -141,16 +144,23 @@ class FractubeGPU {
         this.digits = digits;
       }
     }
+    const frame = sliceFrame(s);
     const mirror =
-      !expanded && !deep && s.field !== 4 && !s.speed && !s.panX && !s.panY && s.angle % 45 === 0;
+      !frame.tilted &&
+      !expanded &&
+      !deep &&
+      s.field !== 4 &&
+      !s.speed &&
+      !s.panX &&
+      !s.panY &&
+      s.angle % 45 === 0;
     this.resize(w, h, mirror, target.canvas);
-    const angle = (s.angle * Math.PI) / 180;
-    const data = new Float32Array(232);
+    const data = new Float32Array(240);
     const ints = new Uint32Array(data.buffer);
     ints.set([w, h, sample, s.iter]);
     data.set([s.panX, s.panY, 2 / (h * s.zoom), (2 * s.filter) / (referenceHeight * s.zoom)], 4);
-    data.set([s.dens, s.scale, s.speed, s.escape, Math.cos(angle), Math.sin(angle)], 8);
-    ints.set([s.projection, s.field], 14);
+    data.set([s.dens, s.scale, s.speed, s.escape], 8);
+    ints.set([Number(frame.tilted), 0, s.projection, s.field], 12);
     data.set([s.cf, s.ph, s.contract, s.brightness, s.sat], 16);
     ints.set([s.palette === 'Classic', mirror, s.grayscale], 21);
     data[24] = s.split;
@@ -159,8 +169,10 @@ class FractubeGPU {
       for (let k = 0; k < 2; k++)
         ints[25 + k] = mirror ? Math.min(probe[k], [w, h][k] - 1 - probe[k]) : probe[k];
     }
+    data.set([s.wScale ?? 0, s.vScale ?? 0, spec.strength, Number(spec.dim === 5)], 60);
+    data.set(frame.right, 232);
+    data.set(frame.up, 236);
     if (expanded) {
-      data.set([s.wScale ?? 0, s.vScale ?? 0, spec.strength, Number(spec.dim === 5)], 60);
       spec.rows.forEach((v, i) => {
         const kick = spec.launch === i ? s.speed : 0;
         data.set(v, 64 + i * 8);
