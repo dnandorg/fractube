@@ -31,6 +31,76 @@ the origin at 1× and F toggles focus mode. Space starts or stops auto zoom.
 The curved arrows in the sidebar restore a section of the selected preset.
 Number boxes allow finer steps and wider limits than some sliders.
 
+## Inspect a pixel
+
+Choose **Inspect pixel** or press **K**, then click or tap the canvas. The
+inspector reruns sample zero at that pixel’s center in the full-quality
+WebGPU kernel with recording enabled. The displayed pixel may average many
+subpixel trajectories. A mirrored pixel uses its source in the computed
+quadrant. **Inputs and integration** reports the source when it differs.
+
+1. Step zero shows the initial positions, velocities and template edges.
+   Numbered buttons select individual vertices. **C** selects the core.
+2. Play the trajectory, step with ← or →, or click the speed plot. The
+   dashed line is the escape threshold. Raw counts exclude the crossing
+   step. Filtered traces may stop before a speed crossing because their
+   spread grows too large. The weight column tracks that loss of influence.
+3. Choose any pair or triple of active axes. Drag a three-axis projection
+   to rotate it and scroll to magnify it. **Fit step** follows the current
+   radius in the selected axes. **Fixed scale** uses the largest radius in the recording so
+   expansions and contractions are directly comparable. Trails show recent
+   motion. Solo shows the selected trajectory and dims the other bodies.
+4. The table shows the change in velocity from the previous step. Expand
+   **Forces** to estimate each neighbor’s contribution to the *next* kick
+   from the recorded positions. The white arrow shows their vector sum.
+   Arrows share a scale within a step. Bars show full-dimensional magnitudes.
+   The final step has no further integration in this sample.
+5. **CSV** saves every body at every recorded step, including step zero,
+   with all active position and velocity components, speed, weight,
+   accumulated lifetime, glow and weighted peak speed. The recorded states
+   are float32, including absolute states reconstructed from a reference.
+   A late chaotic orbit can differ from a higher-precision point check.
+
+## Geometry and dimensions
+
+**System** chooses a centered template with one equal-mass body at each
+vertex. Adding a core puts one more equal-mass body at the origin.
+
+| Template | Vertices | With core |
+| --- | ---: | ---: |
+| Triangle | 3 | 4 |
+| Tetrahedron | 4 | 5 |
+| Cube | 8 | 9 |
+| Octahedron | 6 | 7 |
+| Dodecahedron | 20 | 21 |
+| Icosahedron | 12 | 13 |
+
+**Space** selects 2, 3, 4 or 5 active coordinates. The same softened force
+law uses every active component for separation, speed and tangent spread.
+The force exponent stays fixed. The screen
+always varies X and Y. The remaining scales define a slice.
+
+- In 2D the triangle starts equilateral. Solids use an oblique orthographic
+  projection so the front and back vertices can be distinguished.
+- In 3D the solids use their usual vertex directions, scaled to radius √3.
+  The triangle occupies a plane perpendicular to the diagonal.
+- In 4D and 5D the extra columns are a chosen deformation of the templates.
+  In vertex order, column k starts at sin((i+1)(k+0.73)), with zero-based
+  k = 3 for W and k = 4 for V. Subtract the mean, remove components along
+  earlier columns when the vertex count permits, then normalize to unit
+  RMS. Fewer than D+1 vertices cannot span all D dimensions independently.
+  The W and V controls set the sizes of these coordinates. To recover the
+  original 3D positions, set both to zero. A nonzero launch can still
+  excite those directions.
+
+Multiply each template row componentwise by (Pₓ, Pᵧ, Z, W, V) truncated to
+the selected dimension, then multiply by density. This stretch generally
+changes edge lengths. Initial speed is the starting velocity **per axis**
+of the core, or body 1 without a core. All other bodies start at rest.
+**Scale force by 5/N** defaults on to keep the total attraction comparable
+as the body count N changes. Switch it off for unit pair strength. At five
+bodies both choices coincide, so the control is hidden.
+
 ## Render a video
 
 Select the camera icon beside Play or choose **Export → Render video**.
@@ -42,11 +112,13 @@ same center, so pan to the pocket you want first.
 - **Zoom** changes magnification geometrically. For a deep dive, load
   **Ember Veil**, enter `1e18` and `1e20`, and choose 10 seconds at 30 fps.
   **Constant speed** covers the same number of doublings each second.
-- **Z slice** varies the initial Z scale linearly before easing. The four
-  outer bodies start at heights ±density × Z. Every slice is a new run of
+- **Z slice** varies the initial Z scale linearly before easing. In the
+  original five-body map the four outer bodies start at heights ±density × Z. Every slice is a new run of
   the simulation. Try **Astral Bloom** from 0.448 to 0.368 with **Loop**.
   With zero initial speed, reversing the sign of Z reflects the system and
   gives the same scalar field. A nonzero initial speed breaks this symmetry.
+- **W** is available in 4D and 5D. **V** is available in 5D. The 2D
+  kernel has no slice axis, so it only offers zoom.
 - Drag the timeline to inspect a frame or press Play for a one-sample
   preview. The preview can skip frames to keep time. Pick the **View**
   size when available to match your viewport aspect, or use landscape,
@@ -121,7 +193,7 @@ before reference escape triggers a four-way subdivision. The limit is
 precision. Reference paths are cached across subpixel passes. High step
 counts and moving-center views can take longer to refine.
 
-## The map
+## The original five-body map
 
 Let p be the point on the camera plane after zoom, rotation and translation.
 Choose P(p) = p or (sin pₓ, sin pᵧ). The four initial positions are the even
@@ -203,13 +275,17 @@ the cost of more passes. Extremely fine boundaries may still show grain.
 
 ## Work and limits
 
-- Each unordered pair supplies opposite impulses. The full kernel evaluates
+- Each unordered pair supplies opposite impulses. The original full kernel evaluates
   ten forces per step instead of twenty. At zero initial speed the even sign
   flips preserve the orbit and fix the center, so four forces suffice for a
   representative vertex. This reduction is exact in real arithmetic.
 - For centered, zero-speed views at multiples of 45°, reflections and axis
   exchange allow a single quadrant to supply the image. Compare disables
   this optimization. A specialized raw pipeline drops tangent arithmetic.
+- General systems evaluate N(N−1)/2 pairs per step. The interactive canvas
+  uses a smaller pixel budget for larger systems and expensive iteration
+  settings. Full-size exports split heavy dispatches into horizontal bands
+  and check for cancellation between them.
 - Motion uses reduced-size previews. Only one pass is submitted at a time.
   The renderer sleeps once refinement finishes. Storage costs 16 bytes per
   simulated pixel. The working image and PNG choices are capped at about
@@ -223,7 +299,13 @@ the cost of more passes. Extremely fine boundaries may still show grain.
 
 ## Verification
 
-Open [tests/check.html](tests/check.html) in a WebGPU browser. The independent
+Open [tests/check.html](tests/check.html) in a WebGPU browser. The system
+checks compare every body’s position and velocity against double-precision
+directed forces for four steps across all 48 combinations. They also check
+5D reference displacements, recorded versus rendered lifetimes, mirrored
+source selection and multiprecision counting.
+
+The independent
 CPU reference computes all 20 directed forces in double precision and estimates
 the tangent columns by centered finite differences. It compares 35 × 29 GPU
 samples for both projections, raw and filtered escape, and two center speeds

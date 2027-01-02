@@ -88,46 +88,54 @@ function track(s, math, x, y, radius, pointOnly = false) {
     py = s.projection ? sine(y) : y;
   const sx = s.projection ? real(cosine(x)) : 1,
     sy = s.projection ? real(cosine(y)) : 1;
-  const a = mul(d, px),
-    b = mul(d, py),
-    c = mul(d, num(s.scale));
-  const p = s.speed ? [a, b, c, a, -b, -c, -a, b, -c, -a, -b, c, zero, zero, zero] : [a, b, c];
-  const v = p.map((_, k) => (k < 12 ? zero : num(s.speed)));
-  const pairs = s.speed ? bodyPairs : reflectedPairs;
-  const stride = (p.length / 3) * 8;
+  const classic = classicSystem(s);
+  const spec = systemSpec(s);
+  const dim = spec.dim;
+  const reduced = classic && !s.speed;
+  const rows = reduced ? spec.rows.slice(0, 1) : spec.rows;
+  const scales = [px, py, num(s.scale), num(s.wScale ?? 0), num(s.vScale ?? 0)];
+  const p = rows.flatMap((row) => row.map((q, k) => mul(mul(d, scales[k]), num(q))));
+  const v = p.map((_, k) => (!reduced && Math.floor(k / dim) === spec.launch ? num(s.speed) : zero));
+  const pairs = reduced ? reflectedPairs : classic ? bodyPairs : [];
+  if (!classic)
+    for (let i = 0; i < rows.length; i++)
+      for (let j = i + 1; j < rows.length; j++) pairs.push([dim * i, dim * j]);
+  const strength = num(spec.strength);
+  const block = classic ? 8 : 12;
+  const stride = rows.length * block;
   const threshold = num(s.escape);
   const path = new Float32Array(pointOnly ? 4 : 4 + (s.iter + 1) * stride);
   path.set([real(px), real(py), sx, sy]);
-  // Estimate the spatial spread of this tile from the two derivatives
-  // along its reference orbit. Only propagate until the split decision.
   const dp = new Float64Array(2 * p.length),
     dv = dp.slice();
-  const sign = [1, 1, 1, -1, -1, 1, -1, -1, 0, 0];
-  for (let i = 0; i < p.length; i += 3) {
-    dp[i] = radius * s.dens * sx * sign[(i / 3) * 2];
-    dp[p.length + i + 1] = radius * s.dens * sy * sign[(i / 3) * 2 + 1];
-  }
+  rows.forEach((r, i) => {
+    dp[i * dim] = radius * s.dens * sx * r[0];
+    dp[p.length + i * dim + 1] = radius * s.dens * sy * r[1];
+  });
   let probe = radius > 0;
   for (let step = 0; step <= s.iter; step++) {
     if (!pointOnly)
-      for (let i = 0; i < p.length; i += 3) {
-        const o = 4 + step * stride + (i / 3) * 8;
-        for (let k = 0; k < 3; k++) {
-          path[o + k] = real(p[i + k]);
-          path[o + 4 + k] = real(v[i + k]);
+      for (let i = 0; i < p.length; i += dim) {
+        const o = 4 + step * stride + (i / dim) * block;
+        for (let k = 0; k < dim; k++) {
+          path[o + (k === 4 ? 8 : k)] = real(p[i + k]);
+          path[o + (k === 4 ? 9 : 4 + k)] = real(v[i + k]);
         }
       }
     if (step === s.iter) break;
     for (const pair of pairs) {
       const [i, j] = pair;
       const r = [];
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < dim; k++) {
         const q = p[i + k];
         r[k] = i !== j ? p[j + k] - q : pair[k + 2] === 0 ? zero : pair[k + 2] === -1 ? -q : -q - q;
       }
-      const inv = inverseRoot(one + mul(r[0], r[0]) + mul(r[1], r[1]) + mul(r[2], r[2]));
-      const f = mul(inv, mul(inv, inv));
-      for (let k = 0; k < 3; k++) {
+      let den = one;
+      for (const q of r) den += mul(q, q);
+      const inv = inverseRoot(den);
+      let f = mul(inv, mul(inv, inv));
+      if (!classic) f = mul(f, strength);
+      for (let k = 0; k < dim; k++) {
         const impulse = mul(r[k], f);
         v[i + k] += impulse;
         if (i !== j) v[j + k] -= impulse;
@@ -138,8 +146,8 @@ function track(s, math, x, y, radius, pointOnly = false) {
           coeff = 3 * real(inv) ** 2;
         for (let l = 0; l < dp.length; l += p.length) {
           const t = u.map((_, k) => (i === j ? dp[l + i + k] * pair[k + 2] : dp[l + j + k] - dp[l + i + k]));
-          const radial = coeff * (u[0] * t[0] + u[1] * t[1] + u[2] * t[2]);
-          for (let k = 0; k < 3; k++) {
+          const radial = coeff * u.reduce((a, x, k) => a + x * t[k], 0);
+          for (let k = 0; k < dim; k++) {
             const delta = factor * (t[k] - u[k] * radial);
             dv[l + i + k] += delta;
             if (i !== j) dv[l + j + k] -= delta;
@@ -149,15 +157,17 @@ function track(s, math, x, y, radius, pointOnly = false) {
     }
     if (pointOnly) {
       // Retain full fixed-point precision for the threshold, too.
-      for (let i = 0; i < v.length; i += 3) {
-        if (v[i] * v[i] + v[i + 1] * v[i + 1] + v[i + 2] * v[i + 2] > threshold * threshold) return step;
+      for (let i = 0; i < v.length; i += dim) {
+        let v2 = zero;
+        for (let k = 0; k < dim; k++) v2 += v[i + k] * v[i + k];
+        if (v2 > threshold * threshold) return step;
       }
     }
     for (let i = 0; i < p.length; i++) p[i] += v[i];
     if (probe) {
       for (let i = 0; i < dp.length; i++) dp[i] += dv[i];
-      for (let i = 0; i < p.length; i += 3) {
-        if (Math.hypot(real(v[i]), real(v[i + 1]), real(v[i + 2])) > s.escape) probe = false;
+      for (let i = 0; i < p.length; i += dim) {
+        if (Math.hypot(...v.slice(i, i + dim).map(real)) > s.escape) probe = false;
       }
       if (probe && dp.some((t) => Math.abs(t) > 0.25)) return { split: true };
     }
@@ -179,7 +189,7 @@ function orbitAtlas(s, w, h, level) {
   const pixel = 2 / (h * s.zoom);
   // A 4×4 lookup table maps each invocation to a quadtree leaf. Keep
   // interactive previews cheap, then subdivide for the final pass.
-  const maxDepth = s.preview ? 0 : level === 3 || s.speed ? 1 : 2;
+  const maxDepth = s.preview ? 0 : level === 3 || s.speed || !classicSystem(s) ? 1 : 2;
   const table = new Float32Array(16 * 4);
   const leaves = [];
   let length = table.length;

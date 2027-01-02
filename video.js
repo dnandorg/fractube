@@ -75,21 +75,21 @@ async function encodeMovie(base, path, target, signal, progress) {
       const scene = movieScene(base, path, i);
       for (let j = 0; j < samples; j++) {
         check();
-        const work = submit(width, height, j, false, scene, target);
-        // Snapshot the WebGPU texture in the same task as submission.
-        // Awaiting the queue first can present and clear the canvas.
-        if (j === samples - 1) {
-          const frame = new VideoFrame(target.canvas, {
-            timestamp: timestamp(i),
-            duration: timestamp(i + 1) - timestamp(i),
-          });
-          try {
-            encoder.encode(frame, { keyFrame: i % (2 * fps) === 0 });
-          } finally {
-            frame.close();
-          }
-        }
-        await work;
+        await submit(width, height, j, false, scene, target, {
+          cancelled: () => signal.aborted || !ready,
+          onPresent: () => {
+            if (j !== samples - 1) return;
+            const frame = new VideoFrame(target.canvas, {
+              timestamp: timestamp(i),
+              duration: timestamp(i + 1) - timestamp(i),
+            });
+            try {
+              encoder.encode(frame, { keyFrame: i % (2 * fps) === 0 });
+            } finally {
+              frame.close();
+            }
+          },
+        });
       }
       // Bound the queue without ever skipping a frame, even on a slow GPU.
       if (encoder.encodeQueueSize > 5) await encoder.flush();
@@ -125,6 +125,8 @@ function openMovie() {
       <div class="motionTabs">
         <button type="button" id="pathZoom">Zoom</button>
         <button type="button" id="pathZ">Z slice</button>
+        <button type="button" id="pathW">W</button>
+        <button type="button" id="pathV">V</button>
       </div>
       <div class="movieEndpoints">
         <label>From<input type="number" step="any" required id="movieFrom"></label>
@@ -187,12 +189,23 @@ function openMovie() {
     [1, 4, 8, 16, 32, 64, 128].map((n) => [n, n + '×']),
   );
   $('movieSamples').value = base.samples >= 4 ? '4' : '1';
-  // Stay on the same side of zero to avoid retracing a symmetric slice.
-  const deltaZ = (Math.sign(base.scale) || 1) * (Math.abs(base.scale) >= 0.08 ? -0.08 : 0.08);
+  const modes = ['zoom', 'scale', 'wScale', 'vScale'];
+  const tabs = ['pathZoom', 'pathZ', 'pathW', 'pathV'];
+  const labels = ['Zoom', 'Z', 'W', 'V'];
   const paths = {
     zoom: [base.zoom, base.zoom * (base.zoomDirection || base.zoom > MAX_ZOOM / 4 ? 0.25 : 4)],
-    scale: [base.scale, +(base.scale + deltaZ).toPrecision(12)],
   };
+  tabs.forEach((id, i) => {
+    const button = $(id),
+      key = modes[i];
+    button.hidden = base.dimension < i + 2;
+    button.onclick = () => setMode(key);
+    if (i === 0) return;
+    const start = base[key];
+    const delta = (Math.sign(start) || 1) * (Math.abs(start) >= 0.08 ? -0.08 : 0.08);
+    paths[key] = [start, +(start + delta).toPrecision(12)];
+    button.title = labels[i] + ' slice';
+  });
   paths.zoom[1] = Math.max(0.01, paths.zoom[1]);
   if (paths.zoom[0] === paths.zoom[1]) paths.zoom[1] = base.zoom * 4;
   paths.zoom = paths.zoom.map((z) => (z >= 1e9 ? z.toExponential() : String(z)));
@@ -228,7 +241,9 @@ function openMovie() {
     $('movieTime').textContent = (i / path.fps).toFixed(2) + ' s';
     $('movieCount').textContent = 'Frame ' + (i + 1) + ' / ' + path.count;
     $('movieValue').textContent =
-      mode === 'zoom' ? Number(scene.zoom.toPrecision(6)) + '×' : 'Z  ' + Number(scene.scale.toPrecision(7));
+      mode === 'zoom'
+        ? Number(scene.zoom.toPrecision(6)) + '×'
+        : labels[modes.indexOf(mode)] + '  ' + Number(scene[mode].toPrecision(7));
   }
   function schedulePreview() {
     if (!request && !exporting && dialog.open && form.isConnected) request = requestAnimationFrame(preview);
@@ -249,7 +264,11 @@ function openMovie() {
     }
     const scene = movieScene(base, path, i);
     display(path, i, scene);
-    const scale = Math.min(640 / path.width, 360 / path.height);
+    const scale = Math.min(
+      640 / path.width,
+      360 / path.height,
+      classicSystem(scene) ? 1 : Math.sqrt(systemBudget(scene, true) / (path.width * path.height)),
+    );
     try {
       currentWork = submit(
         Math.round(path.width * scale),
@@ -279,15 +298,16 @@ function openMovie() {
       ? 'Check the path endpoints and duration.'
       : mode === 'zoom'
         ? 'Zoom follows the current center. Preview uses one sample.'
-        : 'Each frame changes the initial Z scale and reruns the simulation.';
+        : 'Each frame changes the initial ' +
+          labels[modes.indexOf(mode)] +
+          ' scale and reruns the simulation.';
     if (valid) schedulePreview();
   }
   function setMode(next) {
     if (mode === next) return;
     if (mode) paths[mode] = [from.value, to.value];
     mode = next;
-    $('pathZoom').setAttribute('aria-pressed', mode === 'zoom');
-    $('pathZ').setAttribute('aria-pressed', mode === 'scale');
+    tabs.forEach((id, i) => $(id).setAttribute('aria-pressed', mode === modes[i]));
     for (const input of [from, to]) {
       input.min = mode === 'zoom' ? 0.01 : -2;
       input.max = mode === 'zoom' ? MAX_ZOOM : 2;
@@ -296,8 +316,6 @@ function openMovie() {
     seek.value = 0;
     changed();
   }
-  $('pathZoom').onclick = () => setMode('zoom');
-  $('pathZ').onclick = () => setMode('scale');
   $('reverse').onclick = () => {
     [from.value, to.value] = [to.value, from.value];
     seek.value = 0;
@@ -359,7 +377,12 @@ function openMovie() {
       });
       link.hidden = false;
       link.href = URL.createObjectURL(blob);
-      link.download = 'Fractube-' + (mode === 'zoom' ? 'zoom' : 'z-slice') + '-' + Date.now() + '.mp4';
+      link.download =
+        'Fractube-' +
+        (mode === 'zoom' ? 'zoom' : labels[modes.indexOf(mode)] + '-slice') +
+        '-' +
+        Date.now() +
+        '.mp4';
       link.click();
 
       note.textContent = 'MP4 rendered · ' + path.count + ' frames · ' + (blob.size / 1e6).toFixed(1) + ' MB';

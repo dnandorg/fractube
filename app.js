@@ -48,6 +48,12 @@ for (const name in palettes) palettes[name] = palettes[name].split(' ');
 const gradient = (name) => 'linear-gradient(90deg,#' + palettes[name].join(',#') + ')';
 const defaults = {
   name: 'Astral Bloom',
+  shape: 'tetrahedron',
+  core: true,
+  dimension: 3,
+  wScale: 0.19,
+  vScale: 0.105,
+  normalizeForce: true,
   iter: 64,
   scale: 0.448,
   dens: 0.075,
@@ -181,6 +187,8 @@ const presets = [
 const controls = {
   iter: ['Iterations', 4, 256, 1, 0, 1, 512],
   scale: ['Z scale', -1, 1, 0.00001, 5, -2, 2],
+  wScale: ['W scale', -1, 1, 0.00001, 5, -2, 2],
+  vScale: ['V scale', -1, 1, 0.00001, 5, -2, 2],
   dens: ['Density', 0, 0.2, 0.00001, 5, -Math.PI, Math.PI],
   speed: ['Initial speed', 0, 0.35, 0.00001, 5, -2, 2],
   cf: ['Frequency', 0, 2, 0.001, 3, 0, 10],
@@ -194,7 +202,18 @@ const controls = {
   zoomSpeed: ['Zoom rate', 0.01, 1, 0.01, 2],
 };
 const groups = {
-  physics: ['iter', 'scale', 'dens', 'speed'],
+  physics: [
+    'shape',
+    'core',
+    'dimension',
+    'normalizeForce',
+    'iter',
+    'scale',
+    'wScale',
+    'vScale',
+    'dens',
+    'speed',
+  ],
   color: ['palette', 'cf', 'ph', 'contract', 'brightness', 'sat', 'grayscale'],
   camera: ['angle', 'zoomSpeed', 'zoomDirection', 'centerZoom', 'projection', 'panX', 'panY', 'zoom'],
   quality: ['precision', 'split', 'locked', 'filter', 'escape', 'field', 'samples', 'res'],
@@ -207,6 +226,7 @@ const fields = [
   'Drag the divider to compare raw counts on the left with filtered lifetimes on the right. Shift-click to check a point. PNGs include both fields.',
 ];
 const extraLimits = {
+  dimension: [2, 5],
   precision: [0, 3],
   zoom: [0.01, MAX_ZOOM],
   panX: [-10000, 10000],
@@ -224,6 +244,8 @@ function normalized(input) {
     const raw = input[k];
     if (k === 'panX' || k === 'panY') {
       if (Number.isFinite(+raw)) clean[k] = coordinate(raw);
+    } else if (k === 'shape') {
+      if (Object.hasOwn(solids, raw)) clean.shape = raw;
     } else if (k === 'palette') {
       if (Object.hasOwn(palettes, raw)) clean[k] = raw;
     } else if (k === 'name') clean.name = String(raw).slice(0, 40) || 'Custom';
@@ -233,7 +255,9 @@ function normalized(input) {
       const [l, h] = extraLimits[k] || [lo, hi];
       const x = clamp(+raw, l, h);
       clean[k] =
-        digits === 0 || ['field', 'samples', 'projection', 'precision'].includes(k) ? Math.round(x) : x;
+        digits === 0 || ['field', 'samples', 'projection', 'precision', 'dimension'].includes(k)
+          ? Math.round(x)
+          : x;
     }
   }
   return clean;
@@ -242,7 +266,12 @@ function readURL() {
   const q = Object.fromEntries(new URLSearchParams(location.search));
   const scene = presets.find((p) => p.name === q.scene);
   if (scene) return normalized({ ...scene, ...q });
-  if (q.v === '2' || !Object.keys(q).some((k) => Object.hasOwn(defaults, k) || k === 'antialiasing'))
+  if (
+    q.v === '2' ||
+    q.shape ||
+    q.dimension ||
+    !Object.keys(q).some((k) => Object.hasOwn(defaults, k) || k === 'antialiasing')
+  )
     return normalized(q);
   const old = normalized({ ...classic, ...q });
   old.projection = old.zoom > 1 && old.panX ** 2 + old.panY ** 2 < 3.14 ? 0 : 1;
@@ -335,6 +364,20 @@ for (const group of all('[data-controls]')) {
 function options(k, values) {
   for (const [v, label] of values) $(k).add(new Option(label, v));
 }
+for (const [shape, vertices] of Object.entries(solids)) {
+  for (const core of [false, true]) {
+    const label = shape[0].toUpperCase() + shape.slice(1) + (core ? ' + core' : '');
+    options('system', [[shape + (core ? '+' : ''), label + ' · ' + (vertices.length + Number(core))]]);
+  }
+}
+$('system').onchange = () => {
+  const value = $('system').value;
+  edit({ shape: value.replace('+', ''), core: value.endsWith('+') }, '', true);
+};
+options(
+  'dimension',
+  [2, 3, 4, 5].map((d) => [d, d + 'D']),
+);
 options(
   'samples',
   [1, 4, 8, 16, 32, 64, 128].map((v) => [v, v + '×' + (v === 1 ? ' · Single sample' : '')]),
@@ -346,6 +389,8 @@ options('res', [
   [0.25, '25%'],
 ]);
 for (const k of [
+  'dimension',
+  'normalizeForce',
   'field',
   'precision',
   'projection',
@@ -419,6 +464,19 @@ function cameraInfo() {
 }
 function refresh(preview = false) {
   $('name').textContent = state.name;
+  $('system').value = state.shape + (state.core ? '+' : '');
+  $('dimension').value = state.dimension;
+  $('normalizeForce').checked = state.normalizeForce;
+  $('normalizeRow').hidden = systemSpec(state).count === 5;
+  for (const [k, d] of [
+    ['scale', 3],
+    ['wScale', 4],
+    ['vScale', 5],
+  ])
+    $(k).closest('.control').hidden = state.dimension < d;
+  const launch = state.core ? 'core' : 'body 1';
+  document.querySelector('label[for="speed"]').textContent = 'Initial speed · ' + launch;
+  $('speed').title = 'Velocity per axis of the ' + launch;
   $('paletteName').textContent = state.palette;
   $('palette').firstElementChild.style.background = gradient(state.palette);
   for (const k in controls) displayNumber(k);
@@ -435,7 +493,9 @@ function refresh(preview = false) {
   splitInfo();
   $('explain').textContent = fields[state.field];
   $('basis').hidden = $('filter').parentElement.hidden = state.field === 1;
-  $('warning').hidden = Math.abs(state.speed) * Math.sqrt(3) < state.escape * (state.field === 1 ? 1 : 1.1);
+  $('warning').hidden =
+    !classicSystem(state) ||
+    Math.abs(state.speed) * Math.sqrt(3) < state.escape * (state.field === 1 ? 1 : 1.1);
   $('warning').textContent =
     'The center body escapes on the first step. Lower its initial speed or increase escape speed.';
   cameraInfo();
@@ -455,6 +515,7 @@ let ready = false,
 let previewing = false,
   playing = false,
   previousTime = 0,
+  probing = false,
   videoOpen = false,
   exporting = false;
 function fail(error) {
@@ -462,7 +523,7 @@ function fail(error) {
   stop();
   $('led').classList.remove('ready');
   $('status').textContent = 'Unavailable';
-  $('movie').disabled = $('export').disabled = true;
+  $('inspect').disabled = $('movie').disabled = $('export').disabled = true;
   $('error').hidden = false;
   $('error').textContent = error.message;
   console.error(error);
@@ -476,24 +537,27 @@ function invalidate(preview = false) {
   schedule();
 }
 function schedule() {
-  if (ready && !busy && !frameId && !exporting && !videoOpen) frameId = requestAnimationFrame(frame);
+  if (ready && !busy && !frameId && !exporting && !videoOpen && !probing)
+    frameId = requestAnimationFrame(frame);
 }
 function dimensions(preview = false) {
   const x = canvas.clientWidth || 1,
     y = canvas.clientHeight || 1;
   const maxPixels = Math.min(8e6, gpu.device.limits.maxStorageBufferBindingSize / 16);
   const deep = precisionFor(state) > 1;
-  const target = preview
-    ? deep
-      ? (state.speed ? 90000 : 240000) * Math.min(1, 96 / state.iter)
-      : state.speed
-        ? 260000
-        : 540000
-    : maxPixels;
+  const target = !classicSystem(state)
+    ? systemBudget(state, preview)
+    : preview
+      ? deep
+        ? (state.speed ? 90000 : 240000) * Math.min(1, 96 / state.iter)
+        : state.speed
+          ? 260000
+          : 540000
+      : maxPixels;
   const scale = Math.min(devicePixelRatio * state.res, Math.sqrt(target / (x * y)), 8192 / Math.max(x, y));
   return [Math.max(1, Math.floor(x * scale)), Math.max(1, Math.floor(y * scale))];
 }
-function submit(w, h, i, preview = false, scene = state, target = gpu.context) {
+function submit(w, h, i, preview = false, scene = state, target = gpu.context, job) {
   // Fit the short axis. A locked footprint keeps the same colors on a
   // high-DPI screen or PNG. Unlocked, use the actual target pixel width.
   const fit = Math.min(w / h, 1);
@@ -505,11 +569,12 @@ function submit(w, h, i, preview = false, scene = state, target = gpu.context) {
     i,
     reference,
     target,
+    job,
   );
 }
 async function frame(now) {
   frameId = 0;
-  if (!ready || exporting || videoOpen) return;
+  if (!ready || exporting || videoOpen || probing) return;
   if (playing) {
     const dt = Math.min(0.08, (now - previousTime) / 1000);
     previousTime = now;
@@ -524,7 +589,7 @@ async function frame(now) {
   const ticket = revision;
   busy = true;
   try {
-    await submit(w, h, sample, quick);
+    await submit(w, h, sample, quick, state, gpu.context, { cancelled: () => ticket !== revision });
     if (ticket === revision) {
       sample++;
       $('dims').textContent = w + ' × ' + h;
@@ -695,6 +760,15 @@ function gesture() {
 }
 canvas.onpointerdown = (e) => {
   if (e.button !== 0 || pointers.size >= 2) return;
+  if (picking && !pointers.size) {
+    const rect = canvas.getBoundingClientRect();
+    const [w, h] = dimensions();
+    const x = clamp(Math.floor(((e.clientX - rect.x) * w) / rect.width), 0, w - 1);
+    const y = clamp(Math.floor(((e.clientY - rect.y) * h) / rect.height), 0, h - 1);
+    setPicking(false);
+    inspectPixel(x, y, w, h);
+    return;
+  }
   if (e.shiftKey && !pointers.size) {
     const [dx, dy] = screenPoint(e.clientX, e.clientY, state.zoom);
     cameraDialog(coordinate(state.panX, dx), coordinate(state.panY, dy), true);
@@ -737,7 +811,14 @@ document.onkeydown = (e) => {
     case 'f':
       focusMode();
       break;
+    case 'k':
+      $('inspect').click();
+      break;
     case 'escape':
+      if (picking) {
+        setPicking(false);
+        break;
+      }
       if (document.body.classList.contains('focus')) focusMode();
       break;
     case 'g':
@@ -769,7 +850,18 @@ function notify(msg) {
   $('toast').hidden = false;
   toastTimer = setTimeout(() => ($('toast').hidden = true), 2600);
 }
+let picking = false;
+function setPicking(on) {
+  if (on) stop();
+  picking = on;
+  $('inspect').setAttribute('aria-pressed', on);
+  $('pickHint').hidden = !on;
+  canvas.classList.toggle('picking', on);
+}
+$('inspect').onclick = () => setPicking(!picking);
+$('pickHint').onclick = () => setPicking(false);
 function openDialog(title, html = '') {
+  setPicking(false);
   stop();
   $('title').textContent = title;
   content.innerHTML = html;
@@ -875,7 +967,8 @@ $('help').onclick = () =>
   openDialog(
     'Exploring Fractube',
     `
-  <p><strong>Each sample starts a five-body simulation.</strong> Four vertices pull toward one another and a fifth body in the center. Density scales the initial positions. Z scale sets their depth. Initial speed launches the center body along the space diagonal.</p>
+  <p><strong>Each sample starts an N-body simulation.</strong> Choose a template and dimension. A pixel stretches the first two axes. Z, W and V set the remaining scales. Density multiplies all positions. Initial speed is the velocity per axis of the core or, without a core, body 1. Scaling the pair force by 5/N keeps the total pull comparable across body counts.</p>
+  <p><strong>Inspect a pixel.</strong> Press K and pick a point to see its center sample. Drag the trajectory to rotate it, switch projections, select a body or step through the kick and drift. The inspector stops where the chosen field stops accumulating.</p>
   <p><strong>Inspect the noise.</strong> In Rendering, choose Compare and drag the divider. The raw field counts steps until any speed exceeds the threshold. The filter fades later steps as neighboring trajectories diverge. More samples average additional points inside each pixel. Unlock the footprint to reveal finer detail in large exports.</p>
   <p><strong>Deep zoom.</strong> Try Blue Rift at 1e8× or Ember Veil at 1e18×. Click the zoom number or press G to enter coordinates. Shift-click a point to check its raw escape count at 56 and 72 decimal places. Automatic precision follows the scale. Increase iterations if the image goes flat. An area with a uniform escape time can contain no more visible boundaries.</p>
   <p><strong>Video.</strong> Use the camera beside Play to render a zoom or sweep through initial Z values. Scrub or preview the path before rendering. Loop travels out and back.</p>
@@ -916,10 +1009,15 @@ async function exportPNG(w, h) {
     for (let i = 0; i < state.samples; i++) {
       if (cancelled || !ready) return;
       content.firstChild.textContent = 'Rendering ' + w + ' × ' + h + ' · ' + (i + 1) + ' / ' + state.samples;
-      const submitted = submit(w, h, i);
-      if (i + 1 === state.samples) {
-        // Snapshot inside the submission task, before the swap chain presents.
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      let image;
+      await submit(w, h, i, false, state, gpu.context, {
+        cancelled: () => cancelled || !ready,
+        onPresent: () => {
+          if (i + 1 === state.samples) image = new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        },
+      });
+      if (image) {
+        const blob = await image;
         if (!blob) throw new Error('PNG encoding failed');
         if (!cancelled) {
           const a = document.createElement('a');
@@ -929,7 +1027,6 @@ async function exportPNG(w, h) {
           setTimeout(() => URL.revokeObjectURL(a.href), 30000);
         }
       }
-      await submitted;
     }
   } catch (e) {
     notify(e.message);
@@ -945,7 +1042,7 @@ gpu
   .init(canvas, fail)
   .then(() => {
     ready = true;
-    $('movie').disabled = $('export').disabled = false;
+    $('inspect').disabled = $('movie').disabled = $('export').disabled = false;
     invalidate();
   })
   .catch(fail);
